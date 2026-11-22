@@ -48,12 +48,22 @@ type Ping = Point & {
   focus: boolean;
 };
 type Pointer = Point & { playerId: string; name: string };
+// Warna pointer klik-kanan: neon, beda tiap orang menurut urutan masuk room (sama di semua layar).
+const pointerColors = ["#22f0ff", "#39ff14", "#ff2bd6", "#ffe600", "#ff7a00", "#ff2e4d", "#b14dff", "#00ffa3", "#4d7cff", "#f8ff6b"];
+function pointerColor(order: string[], id: string) {
+  const i = order.indexOf(id);
+  if (i >= 0) return pointerColors[i % pointerColors.length];
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return pointerColors[h % pointerColors.length];
+}
 type Props = {
   scene: Scene;
   scenes: Scene[];
   publishedSceneId?: string;
   // Split party: pemain (bukan DM) dan scene tujuan masing-masing.
   players?: { id: string; name: string; online: boolean }[];
+  memberOrder?: string[];
   playerScenes?: Record<string, string>;
   socket: Socket | null;
   dm: boolean;
@@ -155,6 +165,7 @@ export default function BoardTools({
   scenes,
   publishedSceneId,
   players = [],
+  memberOrder = [],
   playerScenes = {},
   socket,
   dm,
@@ -228,6 +239,21 @@ export default function BoardTools({
   const pointerThrottle = useRef(0);
   const [localPointer, setLocalPointer] = useState<Point | null>(null);
   const [name, setName] = useState("");
+  // Ganti nama scene dari menu scene: id scene yang sedang diedit dan teks sementaranya.
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  // Urutkan scene dengan seret-lepas: kartu yang diseret dan kartu tujuan (sisi kiri/kanan).
+  const [sceneDrag, setSceneDrag] = useState<string | null>(null);
+  const [sceneDrop, setSceneDrop] = useState<{ id: string; after: boolean } | null>(null);
+  const dropScene = (targetId: string, after: boolean) => {
+    const from = sceneDrag;
+    setSceneDrag(null);
+    setSceneDrop(null);
+    if (!from || from === targetId) return;
+    const ids = scenes.map((s) => s.id).filter((id) => id !== from);
+    const at = ids.indexOf(targetId) + (after ? 1 : 0);
+    ids.splice(at, 0, from);
+    if (ids.join() !== scenes.map((s) => s.id).join()) action({ type: "scene:reorder", ids });
+  };
   const [text, setText] = useState("");
   const [waypoints, setWaypoints] = useState<Point[]>([]);
   const [sharedRulers, setSharedRulers] = useState<
@@ -618,7 +644,23 @@ export default function BoardTools({
           <div className="scene-page-cards">
             {scenes.map(page => {
               const map = page.map && /^(?:https?:\/\/|\/uploads\/)/i.test(page.map) ? page.map : null;
-              return <button key={page.id} type="button" className="scene-page-card" disabled={!connected} aria-pressed={scene.id === page.id} aria-label={`Preview ${page.name}`} onClick={() => action({ type: "scene:activate", id: page.id })}>
+              const editing = renaming?.id === page.id;
+              const dropHere = sceneDrop?.id === page.id && sceneDrag !== page.id ? (sceneDrop.after ? " drop-after" : " drop-before") : "";
+              return <div key={page.id} className={`scene-page-item${sceneDrag === page.id ? " dragging" : ""}${dropHere}`}
+                draggable={!editing && connected}
+                title="Seret untuk mengubah urutan"
+                onDragStart={(e) => { setSceneDrag(page.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", page.id); }}
+                onDragOver={(e) => {
+                  if (!sceneDrag) return;
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const after = e.clientX > r.left + r.width / 2;
+                  if (sceneDrop?.id !== page.id || sceneDrop.after !== after) setSceneDrop({ id: page.id, after });
+                }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setSceneDrop((d) => (d?.id === page.id ? null : d)); }}
+                onDrop={(e) => { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); dropScene(page.id, e.clientX > r.left + r.width / 2); }}
+                onDragEnd={() => { setSceneDrag(null); setSceneDrop(null); }}>
+              <button type="button" className="scene-page-card" disabled={!connected} aria-pressed={scene.id === page.id} aria-label={`Preview ${page.name}`} onClick={() => action({ type: "scene:activate", id: page.id })}>
                 <span className="scene-page-thumbnail">
                   {map ? /\.(?:mp4|webm|ogg)(?:[?#]|$)/i.test(map) ? <video src={map} muted playsInline preload="metadata" aria-hidden="true" /> : <img src={map} alt="" loading="lazy" /> : <Layers size={30} aria-hidden="true" />}
                 </span>
@@ -630,7 +672,41 @@ export default function BoardTools({
                 {!!playersIn(page.id).length && <span className="scene-page-players" aria-label={`Pemain di ${page.name}`}>
                   {playersIn(page.id).map((pl) => <i key={pl.id} title={pl.name} className={pl.online ? "online" : ""}>{pl.name.charAt(0).toUpperCase()}</i>)}
                 </span>}
-              </button>;
+              </button>
+              {editing ? (
+                <form className="scene-rename" onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = renaming!.value.trim();
+                  if (value && value !== page.name) action({ type: "scene:rename", id: page.id, name: value });
+                  setRenaming(null);
+                }}>
+                  <input aria-label={`Nama baru untuk ${page.name}`} autoFocus value={renaming!.value} maxLength={60}
+                    onChange={(event) => setRenaming({ id: page.id, value: event.target.value })}
+                    onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRenaming(null); } }} />
+                  <button type="submit" disabled={!connected || !renaming!.value.trim()}>Simpan</button>
+                  <button type="button" onClick={() => setRenaming(null)}>Batal</button>
+                </form>
+              ) : (
+                <>
+                  <button type="button" className="scene-rename-button" disabled={!connected} aria-label={`Ganti nama ${page.name}`} title="Ganti nama scene" onClick={() => setRenaming({ id: page.id, value: page.name })}>
+                    <Pencil size={13} aria-hidden="true" />
+                  </button>
+                  {(() => {
+                    // Scene utama, scene berisi pemain, dan scene terakhir tidak bisa dihapus.
+                    const reason = scenes.length <= 1 ? "Scene terakhir tidak bisa dihapus"
+                      : publishedSceneId === page.id ? "Scene utama pemain: kirim pemain ke scene lain dulu"
+                      : playersIn(page.id).length ? "Masih ada pemain di scene ini"
+                      : "";
+                    return (
+                      <button type="button" className="scene-delete-button" disabled={!connected || !!reason} aria-label={`Hapus ${page.name}`} title={reason || "Hapus scene (bisa dibatalkan lewat Undo)"}
+                        onClick={() => { if (confirm(`Hapus scene "${page.name}" beserta token dan isinya? Bisa dibatalkan lewat Undo aksi terakhir.`)) action({ type: "scene:delete", id: page.id }); }}>
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    );
+                  })()}
+                </>
+              )}
+              </div>;
             })}
           </div>
           <footer className="scene-send">
@@ -909,6 +985,52 @@ export default function BoardTools({
                       </select>
                     </label>
                     <p className="dm-hint">Buka fog dan pasang dinding lewat tab Alat. Cahaya dipakai saat cahaya siang mati.</p>
+                  </section>
+
+                  <section className="dm-section">
+                    <h3>Jarak tempuh</h3>
+                    <label className="board-checkbox">
+                      <input type="checkbox" checked={!!scene.walkMeter} onChange={(e) => action({ type: "scene:settings", walkMeter: e.target.checked })} />
+                      Hitung jarak tempuh token
+                    </label>
+                    {scene.walkMeter && (
+                      <label>
+                        Batas per giliran ({scene.grid.unit}, 0 = tanpa batas)
+                        <input type="number" min={0} max={10000} step={scene.grid.distance || 5} value={scene.walkLimit ?? 0} onChange={(e) => action({ type: "scene:settings", walkLimit: Number.isFinite(e.target.valueAsNumber) ? Math.max(0, e.target.valueAsNumber) : 0 })} />
+                      </label>
+                    )}
+                    <p className="dm-hint">Total tampil di kanan bawah peta. Kembali ke nol setiap giliran combat berganti atau saat GM menekan Reset. Pemain tidak bisa bergerak melewati batas.</p>
+                  </section>
+
+                  <section className="dm-section">
+                    <h3>Lantai jebakan</h3>
+                    {scene.minefield ? (
+                      <p className="dm-hint">Lantai jebakan terpasang ({scene.minefield.armed ? "aktif" : "draf"}). Atur lewat panel 💣 di kanan bawah peta.</p>
+                    ) : (
+                      <>
+                        <button type="button" disabled={!connected} onClick={() => action({ type: "mine:setup" })}>
+                          💣 Pasang lantai jebakan
+                        </button>
+                        <p className="dm-hint">Minesweeper di peta ini: kotak yang diinjak pemain terbuka dengan tanda bunga, ranjau api meledak dan menghentikan langkah (damage diperankan GM). Atur area dan kotak masuk/keluar di panel peta, lalu tekan Acak &amp; aktifkan.</p>
+                      </>
+                    )}
+                  </section>
+
+                  <section className="dm-section">
+                    <h3>Altar rune</h3>
+                    {scene.runeAltar ? (
+                      <p className="dm-hint">Altar rune terpasang ({scene.runeAltar.armed ? "aktif" : "draf"}). Atur lewat panel Altar Rune di kanan bawah peta.</p>
+                    ) : (
+                      <>
+                        <button type="button" disabled={!connected} onClick={() => {
+                          // Letak awal: pas dengan petak altar di peta Altar Rune; GM bisa mengatur ulang area lewat panel.
+                          action({ type: "altar:setup", rect: "default" });
+                        }}>
+                          Pasang altar rune
+                        </button>
+                        <p className="dm-hint">Sudoku 9×9 di peta: pemain berdiri di kotak altar lalu menaruh angka 1–9. Setiap baris, kolom, dan blok 3×3 harus berisi angka 1–9 tanpa kembar. Bagi pembawa angka ke pemain di panel peta, lalu tekan Acak &amp; aktifkan.</p>
+                      </>
+                    )}
                   </section>
 
                   <section className="dm-section">
@@ -1344,12 +1466,12 @@ export default function BoardTools({
           ),
       )}
       {localPointer && (
-        <g className="board-pointer" transform={`translate(${(localPointer.x / 100) * width} ${(localPointer.y / 100) * height})`}>
+        <g className="board-pointer" style={{ ["--pc" as string]: pointerColor(memberOrder, playerId) }} transform={`translate(${(localPointer.x / 100) * width} ${(localPointer.y / 100) * height})`}>
           <circle r="4" />
         </g>
       )}
       {Object.values(pointers).filter((pointer) => pointer.playerId !== playerId).map((pointer) => (
-        <g key={pointer.playerId} className="board-pointer board-pointer-remote" style={{ transform: `translate(${(pointer.x / 100) * width}px, ${(pointer.y / 100) * height}px)` }}>
+        <g key={pointer.playerId} className="board-pointer board-pointer-remote" style={{ ["--pc" as string]: pointerColor(memberOrder, pointer.playerId), transform: `translate(${(pointer.x / 100) * width}px, ${(pointer.y / 100) * height}px)` }}>
           <circle r="4" />
           <text x="8" y="3">{pointer.name}</text>
         </g>

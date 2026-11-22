@@ -21,6 +21,8 @@ import {
   coneDefaults,
   PROP_MIN,
   offTableAllowed,
+  addWalk,
+  walkAllowed,
   seesToken,
   PROP_MAX,
   type Scene,
@@ -28,6 +30,23 @@ import {
   type Mark,
 } from "./tabletop.js";
 import { monsters, monsterTokens, monsterImage } from "./monsters.js";
+import {
+  armMinefield,
+  cellCenter,
+  cellOf,
+  clampArea,
+  inArea,
+  key as cellKey,
+  mineInfo,
+  mineKinds,
+  minefieldView,
+  newMinefield,
+  normalizeMinefield,
+  pokeCell,
+  walkField,
+  type Blast,
+} from "./minefield.js";
+import { altarRect, altarView, armAltar, DEFAULT_RECT, indexAt as altarIndexAt, newAltar, normalizeRect, placeRune, runes as altarRunes, SIZE as ALTAR_SIZE, type Difficulty, type Rune } from "./rune-altar.js";
 import { bestiaryMonsters } from "./bestiary.js";
 import {
   catalogFor,
@@ -309,7 +328,8 @@ app.get("/api/rooms/:id", (req, res) => {
 
 // Scene yang dilihat seseorang. DM melihat scene yang sedang disiapkannya. Pemain melihat scene tempat ia dikirim
 // (split party), atau scene utama bila belum pernah dikirim ke scene tertentu.
-function sceneFor(room: Room, dm = false, playerId = "") {
+// view: scene pilihan satu jendela DM (layar terbelah); tanpa itu DM melihat scene yang sedang disiapkan.
+function sceneFor(room: Room, dm = false, playerId = "", view?: string) {
   if (!room.scenes?.length) {
     const scene = newScene("Peta pertama", randomUUID());
     scene.map = room.map;
@@ -320,7 +340,9 @@ function sceneFor(room: Room, dm = false, playerId = "") {
   room.preparedSceneId ||= room.activeSceneId;
   const own = !dm && playerId ? room.playerScenes?.[playerId] : undefined;
   const id = dm
-    ? room.preparedSceneId
+    ? view && room.scenes.some((s) => s.id === view)
+      ? view
+      : room.preparedSceneId
     : own && room.scenes.some((s) => s.id === own)
       ? own
       : room.activeSceneId;
@@ -329,15 +351,15 @@ function sceneFor(room: Room, dm = false, playerId = "") {
 // Pemain lain hanya menerima ping/penunjuk/penggaris dari scene yang sedang mereka lihat.
 function inScene(
   room: Room,
-  peer: { data: { isDM?: boolean; playerId?: string } },
+  peer: { data: { isDM?: boolean; playerId?: string; viewSceneId?: string } },
   scene: Scene,
 ) {
   return (
-    sceneFor(room, !!peer.data.isDM, peer.data.playerId || "").id === scene.id
+    sceneFor(room, !!peer.data.isDM, peer.data.playerId || "", peer.data.viewSceneId).id === scene.id
   );
 }
-function safeRoom(room: Room, playerId = "", dm = false): SafeRoom {
-  const scene = sceneFor(room, dm, playerId);
+function safeRoom(room: Room, playerId = "", dm = false, view?: string): SafeRoom {
+  const scene = sceneFor(room, dm, playerId, view);
   const tokens = scene.tokens
     .filter(
       (t) =>
@@ -363,6 +385,13 @@ function safeRoom(room: Room, playerId = "", dm = false): SafeRoom {
   const sceneView = {
     ...scene,
     tokens,
+    // Lantai Jebakan: ranjau yang belum meledak hanya untuk GM; pemain baru melihat ladang setelah diaktifkan.
+    minefield: scene.minefield && (dm || scene.minefield.armed) ? minefieldView(normalizeMinefield(scene.minefield), dm) : undefined,
+    // Altar Rune: jawaban hanya untuk GM; pemain baru melihat altar setelah diaktifkan.
+    runeAltar: scene.runeAltar && (dm || scene.runeAltar.armed) ? altarView(scene.runeAltar, dm, scene.grid) : undefined,
+    ...(scene.walked
+      ? { walked: Object.fromEntries(Object.entries(scene.walked).filter(([id]) => tokens.some((t) => t.id === id))) }
+      : {}),
     marks: scene.marks.filter(
       (m) =>
         dm ||
@@ -455,10 +484,22 @@ function slimScenes(previous: Scene[] | undefined, next: Scene[] | undefined) {
     return { ...rest, keepMarks: true } as unknown as Scene;
   });
 }
+// ---------- Lantai Jebakan ----------
+// Token yang baru meledak tidak bisa digerakkan pemiliknya sebentar, supaya seretan yang masih berjalan berhenti.
+const mineLocks = new Map<string, number>();
+function mineTrip(scene: Scene, token: BoardToken, to: { x: number; y: number }, isDM: boolean, playerId: string) {
+  const field = scene.minefield;
+  if (!field?.armed || isDM || token.ownerId !== playerId || token.prop || token.minigame) return null;
+  return walkField(normalizeMinefield(field), scene.grid, token, to);
+}
+// Ledakan ranjau api: hanya animasi di peta. Damage tidak dihitung otomatis; GM memerankannya sendiri.
+function mineBlast(room: Room, scene: Scene, blasts: Blast[]) {
+  io.to(room.id).emit("mine:blast", { sceneId: scene.id, blasts: blasts.map((b) => ({ ...cellCenter(b.cell, scene.grid), kind: b.kind })) });
+}
 function broadcast(room: Room) {
   for (const socket of io.sockets.sockets.values())
     if (socket.data.roomId === room.id) {
-      const next = safeRoom(room, socket.data.playerId, socket.data.isDM);
+      const next = safeRoom(room, socket.data.playerId, socket.data.isDM, socket.data.viewSceneId);
       const previous = sentStates.get(socket);
       if (!socket.data.patches || !previous || previous.id !== next.id)
         socket.emit("room:state", next);
@@ -572,7 +613,7 @@ io.on("connection", (socket) => {
     if (previous.activeSceneId) room.activeSceneId = previous.activeSceneId;
     if (previous.preparedSceneId)
       room.preparedSceneId = previous.preparedSceneId;
-    const active = sceneFor(room, socket.data.isDM, socket.data.playerId);
+    const active = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     room.map = active.map;
     room.tokens = active.tokens;
     undoStates.delete(room.id);
@@ -920,11 +961,7 @@ io.on("connection", (socket) => {
         }
         character!.revision++;
       } else if (p.type === "link") {
-        const token = sceneFor(
-          room,
-          socket.data.isDM,
-          socket.data.playerId,
-        ).tokens.find((t) => t.id === p.tokenId);
+        const token = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId).tokens.find((t) => t.id === p.tokenId);
         if (
           !token ||
           (!socket.data.isDM && token.ownerId !== socket.data.playerId) ||
@@ -935,11 +972,7 @@ io.on("connection", (socket) => {
         }
         token.characterId = character!.id;
       } else if (p.type === "unlink") {
-        const token = sceneFor(
-          room,
-          socket.data.isDM,
-          socket.data.playerId,
-        ).tokens.find((t) => t.id === p.tokenId);
+        const token = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId).tokens.find((t) => t.id === p.tokenId);
         if (
           !token ||
           token.characterId !== character!.id ||
@@ -989,7 +1022,7 @@ io.on("connection", (socket) => {
       }
       const p = payload as Record<string, unknown>;
       const dm = socket.data.isDM;
-      const scene = sceneFor(room, dm, socket.data.playerId);
+      const scene = sceneFor(room, dm, socket.data.playerId, socket.data.viewSceneId);
       if (p.sceneId !== scene.id) {
         fail("Scene sudah berganti. Coba lagi.");
         return;
@@ -1045,13 +1078,58 @@ io.on("connection", (socket) => {
           randomUUID(),
         );
         room.scenes!.push(created);
-        room.preparedSceneId = created.id;
+        if (socket.data.viewSceneId) socket.data.viewSceneId = created.id;
+        else room.preparedSceneId = created.id;
+      } else if (p.type === "scene:rename") {
+        // Ganti nama scene mana pun dari menu scene (tidak harus scene yang sedang dibuka).
+        const target = room.scenes!.find((s) => s.id === p.id);
+        const name = clean(p.name, 60);
+        if (!dm || !target || !name) {
+          fail("Nama scene tidak boleh kosong.");
+          return;
+        }
+        target.name = name;
+      } else if (p.type === "scene:reorder") {
+        // Urutkan scene di menu scene (seret-lepas). Harus berisi semua scene yang ada, masing-masing sekali.
+        const ids = Array.isArray(p.ids) ? p.ids.filter((id): id is string => typeof id === "string") : [];
+        const current = room.scenes!.map((s) => s.id);
+        if (!dm || ids.length !== current.length || new Set(ids).size !== ids.length || !ids.every((id) => current.includes(id))) {
+          fail("Urutan scene tidak valid.");
+          return;
+        }
+        room.scenes = ids.map((id) => room.scenes!.find((s) => s.id === id)!);
+      } else if (p.type === "scene:delete") {
+        // Hapus scene dari menu scene. Scene utama pemain dan scene tempat pemain dipisahkan dilindungi,
+        // supaya tidak ada pemain yang tiba-tiba berada di scene yang hilang. Bisa dibatalkan lewat Undo.
+        const target = room.scenes!.find((s) => s.id === p.id);
+        if (!dm || !target) {
+          fail("Scene tidak tersedia.");
+          return;
+        }
+        if (room.scenes!.length <= 1) {
+          fail("Scene terakhir tidak bisa dihapus.");
+          return;
+        }
+        if (target.id === room.activeSceneId) {
+          fail("Ini scene utama pemain. Kirim semua pemain ke scene lain dulu.");
+          return;
+        }
+        if (Object.values(room.playerScenes || {}).includes(target.id)) {
+          fail("Masih ada pemain di scene ini. Pindahkan mereka dulu.");
+          return;
+        }
+        room.scenes = room.scenes!.filter((s) => s.id !== target.id);
+        // GM yang sedang membuka scene itu pindah ke scene utama.
+        if (room.preparedSceneId === target.id) room.preparedSceneId = room.activeSceneId;
+        if (socket.data.viewSceneId === target.id) socket.data.viewSceneId = room.activeSceneId;
       } else if (p.type === "scene:activate") {
         if (!dm || !room.scenes!.some((s) => s.id === p.id)) {
           fail("Scene tidak tersedia.");
           return;
         }
-        room.preparedSceneId = p.id as string;
+        // Jendela layar terbelah memilih scene-nya sendiri tanpa mengubah jendela DM lain.
+        if (socket.data.viewSceneId) socket.data.viewSceneId = p.id as string;
+        else room.preparedSceneId = p.id as string;
       } else if (p.type === "scene:publish") {
         if (!dm) {
           fail("Hanya DM bisa menerbitkan scene.");
@@ -1151,6 +1229,15 @@ io.on("connection", (socket) => {
         }
         for (const key of ["fog", "vision", "daylight"] as const)
           if (typeof p[key] === "boolean") scene[key] = p[key];
+        // Penghitung jarak tempuh: mematikannya sekaligus menghapus hitungan.
+        if (typeof p.walkMeter === "boolean") {
+          if (p.walkMeter) scene.walkMeter = true;
+          else { delete scene.walkMeter; delete scene.walked; delete scene.walkLimit; }
+        }
+        // Batas kaki per giliran; 0/null = tanpa batas.
+        if (p.walkLimit === null || p.walkLimit === 0) delete scene.walkLimit;
+        else if (typeof p.walkLimit === "number" && Number.isFinite(p.walkLimit) && p.walkLimit > 0 && p.walkLimit <= 10000)
+          scene.walkLimit = Math.round(p.walkLimit);
         // Garis grid: hanya DM yang menyalakan/mematikan, semua pemain mengikuti.
         if (typeof p.gridHidden === "boolean") {
           if (p.gridHidden) scene.gridHidden = true;
@@ -1279,6 +1366,11 @@ io.on("connection", (socket) => {
             token.lightDir = Math.round(((((token.lightDir ?? coneDefaults.dir) + delta) % 360) + 360) % 360);
           if (rotation) token.rotation = rotation;
           else delete token.rotation;
+        }
+        // Cermin kiri-kanan (tombol R).
+        if (typeof p.flipped === "boolean" && !token.minigame) {
+          if (p.flipped) token.flipped = true;
+          else delete token.flipped;
         }
         if (Array.isArray(p.conditions))
           token.conditions = [
@@ -1457,6 +1549,7 @@ io.on("connection", (socket) => {
         scene.combat.turn = 0;
         scene.combat.round = 1;
         scene.combat.active = scene.combat.ids.length > 0;
+        delete scene.walked;
       } else if (p.type === "combat:roll-npc") {
         if (!dm) {
           fail("Hanya DM mengatur combat.");
@@ -1475,6 +1568,7 @@ io.on("connection", (socket) => {
         scene.combat.turn = 0;
         scene.combat.round = 1;
         scene.combat.active = scene.combat.ids.length > 0;
+        delete scene.walked;
       } else if (p.type === "combat:next") {
         const current = scene.tokens.find(
           (t) => t.id === scene.combat.ids[scene.combat.turn],
@@ -1502,17 +1596,174 @@ io.on("connection", (socket) => {
               scene.combat.round++;
             }
           } while (!eligible.includes(scene.combat.ids[scene.combat.turn]));
+        // Giliran berganti: jarak tempuh mulai dari nol lagi.
+        delete scene.walked;
       } else if (p.type === "combat:end") {
         if (!dm) {
           fail("Hanya DM mengakhiri combat.");
           return;
         }
         scene.combat.active = false;
+        delete scene.walked;
+      } else if (typeof p.type === "string" && p.type.startsWith("altar:")) {
+        // ---------- Altar Rune (Sudoku 9x9 di peta) ----------
+        const altar = scene.runeAltar;
+        if (altar && !altar.rect) { altar.rect = altarRect(altar, scene.grid); delete altar.origin; }
+        if (p.type === "altar:setup") {
+          if (!dm) { fail("Hanya DM bisa memasang altar."); return; }
+          const a = altar ?? newAltar();
+          // Letak altar: dua titik sudut di peta (persen), atau "default" untuk peta Altar Rune bawaan.
+          const corners = p.rect as Record<string, unknown> | undefined;
+          const rect = p.rect === "default" ? DEFAULT_RECT
+            : corners && point(corners.a) && point(corners.b) ? normalizeRect(point(corners.a)!, point(corners.b)!) : null;
+          if (p.rect !== undefined && !rect) { fail("Area altar terlalu kecil. Klik dua pojok yang berseberangan."); return; }
+          if (rect) a.rect = rect;
+          if (p.difficulty === "mudah" || p.difficulty === "sedang" || p.difficulty === "sulit") a.difficulty = p.difficulty as Difficulty;
+          if (typeof p.showConflicts === "boolean") a.showConflicts = p.showConflicts;
+          // Memindah altar atau mengganti kesulitan mengembalikannya ke draf.
+          if (rect || p.difficulty !== undefined || !altar) { a.armed = false; a.placed = {}; a.solved = false; delete a.wrong; }
+          scene.runeAltar = a;
+        } else if (p.type === "altar:arm") {
+          if (!dm || !altar) { fail("Pasang altar dulu."); return; }
+          armAltar(altar, (max) => randomInt(max));
+        } else if (p.type === "altar:holders") {
+          if (!dm || !altar || !p.holders || typeof p.holders !== "object") { fail("Hanya DM."); return; }
+          const next: Partial<Record<Rune, string>> = {};
+          for (const r of altarRunes) {
+            const id = (p.holders as Record<string, unknown>)[r];
+            if (typeof id === "string" && room.members[id]) next[r] = id;
+          }
+          altar.holders = next;
+        } else if (p.type === "altar:reset") {
+          if (!dm || !altar) { fail("Hanya DM."); return; }
+          altar.placed = {}; altar.solved = false; delete altar.wrong;
+        } else if (p.type === "altar:clear") {
+          if (!dm) { fail("Hanya DM."); return; }
+          delete scene.runeAltar;
+        } else if (p.type === "altar:place") {
+          if (!altar?.armed) { fail("Altar belum aktif."); return; }
+          const rune = p.rune === null ? null : altarRunes.includes(p.rune as Rune) ? (p.rune as Rune) : undefined;
+          if (rune === undefined) { fail("Rune tidak dikenal."); return; }
+          // Pemain menaruh angka di kotak tempat tokennya berdiri; GM boleh memilih kotak langsung (index 0–80).
+          const rect = altarRect(altar, scene.grid);
+          let index = dm && Number.isInteger(p.index) ? (p.index as number) : -1;
+          if (index < 0) {
+            const own = scene.tokens.filter((t) => t.ownerId === socket.data.playerId && !t.prop && !t.minigame && (!p.tokenId || t.id === p.tokenId));
+            index = own.map((t) => altarIndexAt(rect, t)).find((i) => i >= 0) ?? -1;
+            if (index < 0) { fail("Berdirilah di salah satu kotak altar dulu."); return; }
+          }
+          if (index >= ALTAR_SIZE * ALTAR_SIZE) { fail("Kotak di luar altar."); return; }
+          const wasSolved = altar.solved;
+          const error = placeRune(altar, index, rune, socket.data.playerId, dm);
+          if (error) { fail(error); return; }
+          if (altar.solved && !wasSolved) {
+            room.messages.push({ id: randomUUID(), name: "Altar Rune", text: "Kesembilan rune selaras. Altar menyala dan segelnya terbuka.", time: Date.now(), kind: "system" });
+            room.messages = room.messages.slice(-100);
+          }
+        } else {
+          fail("Aksi altar tidak dikenal.");
+          return;
+        }
+      } else if (typeof p.type === "string" && p.type.startsWith("mine:")) {
+        // ---------- Lantai Jebakan ----------
+        const cellArg = (value: unknown) => {
+          if (!value || typeof value !== "object") return null;
+          const v = value as Record<string, unknown>;
+          return Number.isInteger(v.c) && Number.isInteger(v.r) ? { c: v.c as number, r: v.r as number } : null;
+        };
+        const field = scene.minefield;
+        if (p.type === "mine:setup") {
+          if (!dm) { fail("Hanya DM bisa memasang lantai jebakan."); return; }
+          const f = field ?? newMinefield(clampArea({ c0: 0, r0: 0, c1: 999, r1: 999 }, scene.grid));
+          const area = cellArg((p.area as Record<string, unknown> | undefined)?.a);
+          const areaEnd = cellArg((p.area as Record<string, unknown> | undefined)?.b);
+          if (area && areaEnd) f.area = clampArea({ c0: area.c, r0: area.r, c1: areaEnd.c, r1: areaEnd.r }, scene.grid);
+          for (const end of ["entry", "exit"] as const) {
+            if (p[end] === null) f[end] = null;
+            const cell = cellArg(p[end]);
+            if (cell && inArea(f.area, cell)) f[end] = cell;
+          }
+          if (f.entry && !inArea(f.area, f.entry)) f.entry = null;
+          if (f.exit && (!inArea(f.area, f.exit) || (f.entry && cellKey(f.exit) === cellKey(f.entry)))) f.exit = null;
+          const density = number(p.density, 0.05, 0.35);
+          if (density !== undefined) f.density = Math.round(density * 100) / 100;
+          if (Array.isArray(p.kinds)) {
+            const kinds = mineKinds.filter((k) => (p.kinds as unknown[]).includes(k));
+            if (kinds.length) f.kinds = kinds;
+          }
+          const poles = number(p.poles, 0, 20);
+          if (poles !== undefined) f.poles = Math.round(poles);
+          // Mengubah susunan mematikan ladang; GM memasang ulang dengan tombol Acak & aktifkan.
+          f.armed = false;
+          f.mines = {}; f.open = {}; f.craters = {}; f.flags = {};
+          delete f.revealAll;
+          f.polesLeft = f.poles;
+          scene.minefield = f;
+        } else if (p.type === "mine:arm") {
+          if (!dm || !field) { fail("Pasang lantai jebakan dulu."); return; }
+          armMinefield(field, (max) => randomInt(max));
+        } else if (p.type === "mine:reveal") {
+          if (!dm || !field) { fail("Hanya DM."); return; }
+          if (field.revealAll) delete field.revealAll;
+          else field.revealAll = true;
+        } else if (p.type === "mine:legend") {
+          if (!dm || !field) { fail("Hanya DM."); return; }
+          if (field.legend) delete field.legend;
+          else field.legend = true;
+        } else if (p.type === "mine:clear") {
+          if (!dm) { fail("Hanya DM."); return; }
+          delete scene.minefield;
+        } else if (p.type === "mine:flag" || p.type === "mine:poke") {
+          const cell = cellArg(p.cell);
+          const k = cell && cellKey(cell);
+          if (!field?.armed || !cell || !k || !inArea(field.area, cell) || k in field.open || field.craters[k]) {
+            fail("Kotak itu tidak bisa dipilih.");
+            return;
+          }
+          if (p.type === "mine:flag") {
+            if (field.flags[k]) delete field.flags[k];
+            else field.flags[k] = socket.data.playerId;
+          } else {
+            const name = room.members[socket.data.playerId]?.name || "Seseorang";
+            if (field.polesLeft <= 0) { fail("Tongkat 10 kaki sudah habis dipakai."); return; }
+            // Pemain harus berdiri tepat di samping kotak yang diketuk.
+            const reach = scene.tokens.some((t) => {
+              if (t.prop || t.minigame || (!dm && t.ownerId !== socket.data.playerId)) return false;
+              const at = cellOf(t, scene.grid);
+              return (at.c !== cell.c || at.r !== cell.r) && Math.abs(at.c - cell.c) <= 1 && Math.abs(at.r - cell.r) <= 1;
+            });
+            if (!reach) { fail("Berdirilah tepat di samping kotak yang mau diketuk."); return; }
+            field.polesLeft--;
+            const { blasts } = pokeCell(field, cell);
+            // Ranjau yang diketuk meledak tanpa melukai siapa pun.
+            const left = ` (sisa ${field.polesLeft})`;
+            room.messages.push({
+              id: randomUUID(),
+              name: name,
+              text: blasts.length
+                ? `🦯 ${name} mengetuk kotak dengan tongkat 10 kaki... ${mineInfo[blasts[0].kind].name} meledak!${left}`
+                : `🦯 ${name} mengetuk kotak dengan tongkat 10 kaki: aman${left}`,
+              time: Date.now(),
+              kind: "system",
+            });
+            if (blasts.length) mineBlast(room, scene, blasts);
+            room.messages = room.messages.slice(-100);
+          }
+        } else {
+          fail("Aksi jebakan tidak dikenal.");
+          return;
+        }
+      } else if (p.type === "walk:reset") {
+        if (!dm) {
+          fail("Hanya DM bisa mereset jarak tempuh.");
+          return;
+        }
+        delete scene.walked;
       } else {
         fail("Alat tidak dikenal.");
         return;
       }
-      const active = sceneFor(room, socket.data.isDM, socket.data.playerId);
+      const active = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
       room.map = active.map;
       room.tokens = active.tokens;
       // Jeda/istirahat tidak mengubah peta, jadi tidak menimpa catatan undo terakhir DM.
@@ -1563,7 +1814,7 @@ io.on("connection", (socket) => {
     )
       return;
     const p = payload as Record<string, unknown>,
-      scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+      scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     if (
       p.sceneId !== scene.id ||
       typeof p.x !== "number" ||
@@ -1597,7 +1848,7 @@ io.on("connection", (socket) => {
     const room = rooms[socket.data.roomId];
     if (!room || !payload || typeof payload !== "object") return;
     const p = payload as Record<string, unknown>,
-      scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+      scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     if (
       p.sceneId !== scene.id ||
       typeof p.active !== "boolean" ||
@@ -1683,7 +1934,7 @@ io.on("connection", (socket) => {
     )
       return;
     const p = payload as Record<string, unknown>,
-      scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+      scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     if (
       p.sceneId !== scene.id ||
       !Array.isArray(p.points) ||
@@ -1781,6 +2032,11 @@ io.on("connection", (socket) => {
       socket.data.roomId = roomId;
       socket.data.playerId = playerId;
       socket.data.isDM = name.toLowerCase() === "dm" || p.dmKey === room.dmKey;
+      // Layar terbelah: jendela DM ini menampilkan scene pilihannya sendiri.
+      socket.data.viewSceneId =
+        socket.data.isDM && typeof p.view === "string" && room.scenes?.some((s) => s.id === p.view)
+          ? p.view
+          : undefined;
       socket.join(roomId);
       save();
       reply({ ok: true, isDM: socket.data.isDM });
@@ -1823,7 +2079,7 @@ io.on("connection", (socket) => {
         respond({ error: "Aksi permainan tidak valid." });
         return;
       }
-      const scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+      const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
       if (action.type === "create") {
         if (
           !socket.data.isDM ||
@@ -2021,7 +2277,7 @@ io.on("connection", (socket) => {
     const room = rooms[socket.data.roomId];
     if (!room || !payload || typeof payload !== "object") return;
     const p = payload as Record<string, unknown>;
-    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     const token = scene.tokens.find((t) => t.id === p.id);
     if (!token || (!socket.data.isDM && token.ownerId !== socket.data.playerId))
       return;
@@ -2044,19 +2300,42 @@ io.on("connection", (socket) => {
     const moved = token.x !== destination.x || token.y !== destination.y;
     if (!moved && p.final === false) return;
     if (moved) {
+      if (!socket.data.isDM && (mineLocks.get(token.id) ?? 0) > Date.now()) {
+        socket.emit("token:moved", { id: token.id, x: token.x, y: token.y });
+        return;
+      }
       if (
         !socket.data.isDM &&
         ((scene.vision && !visible(destination, scene, socket.data.playerId)) ||
-          blocksMovement(token, destination, scene.marks))
-      )
+          blocksMovement(token, destination, scene.marks) ||
+          !walkAllowed(scene, token, destination))
+      ) {
+        // Kembalikan token di layar pengirim ke posisi yang sah.
+        socket.emit("token:moved", { id: token.id, x: token.x, y: token.y });
         return;
+      }
       if (
         !admitted(`move:${socket.id}`, 3600) ||
         !admitted(`move-room:${room.id}`, 18000)
       )
         return;
-      Object.assign(token, destination);
-      socket.to(room.id).emit("token:moved", { id: token.id, ...destination });
+      // Lantai Jebakan: kotak yang dilewati dibuka; ranjau menghentikan langkah di kawah.
+      const trip = mineTrip(scene, token, destination, !!socket.data.isDM, socket.data.playerId);
+      const target = trip?.stop ?? destination;
+      // Hanya gerakan oleh pemilik token yang dihitung; GM memindah token pemain = reposisi.
+      if (token.ownerId === socket.data.playerId) addWalk(scene, token, target);
+      Object.assign(token, target);
+      socket.to(room.id).emit("token:moved", { id: token.id, ...target });
+      if (trip?.blasts.length) {
+        mineLocks.set(token.id, Date.now() + 1500);
+        socket.emit("token:moved", { id: token.id, ...target });
+        mineBlast(room, scene, trip.blasts);
+        save();
+        broadcast(room);
+        return;
+      }
+      // Angka kotak yang baru terbuka langsung terlihat semua orang, juga saat masih menyeret.
+      if (trip?.changed && p.final === false) broadcast(room);
     }
     if (p.final !== false) {
       save();
@@ -2070,7 +2349,7 @@ io.on("connection", (socket) => {
     if (!room || !payload || typeof payload !== "object") return;
     const p = payload as Record<string, unknown>;
     if (!Array.isArray(p.moves) || !p.moves.length || p.moves.length > 50) return;
-    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     const planned: { token: (typeof scene.tokens)[number]; x: number; y: number }[] = [];
     const seen = new Set<string>();
     for (const move of p.moves as unknown[]) {
@@ -2086,9 +2365,12 @@ io.on("connection", (socket) => {
         !socket.data.isDM &&
         (token.x !== destination.x || token.y !== destination.y) &&
         ((scene.vision && !visible(destination, scene, socket.data.playerId)) ||
-          blocksMovement(token, destination, scene.marks))
-      )
+          blocksMovement(token, destination, scene.marks) ||
+          !walkAllowed(scene, token, destination))
+      ) {
+        for (const t of scene.tokens) if (seen.has(t.id)) socket.emit("token:moved", { id: t.id, x: t.x, y: t.y });
         return;
+      }
       planned.push({ token, ...destination });
     }
     if (
@@ -2096,12 +2378,26 @@ io.on("connection", (socket) => {
       !admitted(`move-room:${room.id}`, 18000)
     )
       return;
+    let mineChanged = false;
     for (const { token, x, y } of planned) {
       if (token.x === x && token.y === y) continue;
-      Object.assign(token, { x, y });
-      socket.to(room.id).emit("token:moved", { id: token.id, x, y });
+      if (!socket.data.isDM && (mineLocks.get(token.id) ?? 0) > Date.now()) {
+        socket.emit("token:moved", { id: token.id, x: token.x, y: token.y });
+        continue;
+      }
+      const trip = mineTrip(scene, token, { x, y }, !!socket.data.isDM, socket.data.playerId);
+      const target = trip?.stop ?? { x, y };
+      if (token.ownerId === socket.data.playerId) addWalk(scene, token, target);
+      Object.assign(token, target);
+      socket.to(room.id).emit("token:moved", { id: token.id, ...target });
+      if (trip?.changed) mineChanged = true;
+      if (trip?.blasts.length) {
+        mineLocks.set(token.id, Date.now() + 1500);
+        socket.emit("token:moved", { id: token.id, ...target });
+        mineBlast(room, scene, trip.blasts);
+      }
     }
-    if (p.final !== false) {
+    if (p.final !== false || mineChanged) {
       save();
       broadcast(room);
     }
@@ -2115,7 +2411,7 @@ io.on("connection", (socket) => {
     ) => {
       const room = rooms[socket.data.roomId];
       const scene =
-        room && sceneFor(room, socket.data.isDM, socket.data.playerId);
+        room && sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
       const token = scene?.tokens.find((item) => item.id === id);
       if (
         !room ||
@@ -2146,11 +2442,7 @@ io.on("connection", (socket) => {
     const room = rooms[socket.data.roomId];
     if (!room || !payload || typeof payload !== "object") return;
     const p = payload as Record<string, unknown>;
-    const token = sceneFor(
-      room,
-      socket.data.isDM,
-      socket.data.playerId,
-    ).tokens.find((t) => t.id === p.id);
+    const token = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId).tokens.find((t) => t.id === p.id);
     if (!token || (!socket.data.isDM && token.ownerId !== socket.data.playerId))
       return;
     if (typeof p.size !== "number" || !Number.isFinite(p.size)) return;
@@ -2169,7 +2461,7 @@ io.on("connection", (socket) => {
   socket.on("token:remove", (id: unknown) => {
     const room = rooms[socket.data.roomId];
     if (!room) return;
-    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     const token = scene.tokens.find((t) => t.id === id);
     if (!token || (!socket.data.isDM && token.ownerId !== socket.data.playerId))
       return;
@@ -2228,7 +2520,7 @@ io.on("connection", (socket) => {
       const item = room.library?.find((entry) => entry.id === p.id);
       if (!canUse(item, socket.data.playerId, socket.data.isDM))
         return respond({ error: "Token tidak ada di gudangmu." });
-      const scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+      const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
       if (scene.tokens.length >= 100)
         return respond({ error: "Maksimal 100 token per scene." });
       const num = (v: unknown) =>
@@ -2263,11 +2555,7 @@ io.on("connection", (socket) => {
       };
       const room = rooms[socket.data.roomId];
       if (!room) return respond({ error: "Masuk ke ruang dulu." });
-      const token = sceneFor(
-        room,
-        socket.data.isDM,
-        socket.data.playerId,
-      ).tokens.find((t) => t.id === tokenId);
+      const token = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId).tokens.find((t) => t.id === tokenId);
       if (
         !token ||
         token.minigame ||
@@ -2396,6 +2684,17 @@ io.on("connection", (socket) => {
     },
   );
 
+  // DM mengosongkan seluruh obrolan (semua pesan, termasuk hasil dadu dan pesan sistem).
+  socket.on("chat:clear", (reply?: (result: { error?: string; ok?: boolean }) => void) => {
+    const room = rooms[socket.data.roomId];
+    const respond = (r: { error?: string; ok?: boolean }) => { if (typeof reply === "function") reply(r); };
+    if (!room || !socket.data.isDM) return respond({ error: "Hanya DM boleh menghapus obrolan." });
+    room.messages = [];
+    save();
+    broadcast(room);
+    respond({ ok: true });
+  });
+
   socket.on("chat:send", (text: unknown) => {
     const room = rooms[socket.data.roomId];
     const message = clean(text, 500);
@@ -2485,11 +2784,7 @@ io.on("connection", (socket) => {
           }
           if (request.kind === "initiative") bonus = character.sheet.initiative;
           if (request.kind === "initiative") {
-            const scene = sceneFor(
-              room,
-              socket.data.isDM,
-              socket.data.playerId,
-            );
+            const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
             if (
               !scene.tokens.some(
                 (token) =>
@@ -2631,7 +2926,7 @@ io.on("connection", (socket) => {
             : Math.min(...simulation.values)) + modifier;
       if (!socket.connected || socket.data.roomId !== room.id) return;
       if (initiativeCharacter) {
-        const scene = sceneFor(room, socket.data.isDM, socket.data.playerId);
+        const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
         const character = room.characters?.find(
           (c) => c.id === initiativeCharacter!.id,
         );
@@ -2942,7 +3237,7 @@ app.post(
       res.json({ ok: true, url });
       return;
     }
-    const scene = sceneFor(room, dm, playerId);
+    const scene = sceneFor(room, dm, playerId, clean(req.headers["x-view-scene"], 100) || undefined);
     if (
       ((kind === "token" && req.body.place !== "0" && !req.body.replaceToken) || kind === "prop") &&
       scene.tokens.length >= 100

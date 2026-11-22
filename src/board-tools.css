@@ -81,8 +81,8 @@
 .board-tools-panel button:hover:not(:disabled){border-color:#f3e5cb}
 @media(max-width:600px){.board-tab-content{padding:12px}.board-tool-buttons button{min-height:70px}.board-panel-heading{padding:12px}}
 /* Pointer: kecil, satu warna neon tanpa outline. */
-.board-pointer circle{fill:#22f0ff;stroke:none;filter:drop-shadow(0 0 3px #22f0ff) drop-shadow(0 0 7px #22f0ffaa)}
-.board-pointer text{fill:#22f0ff;stroke:none;font-size:9px;font-weight:700;filter:drop-shadow(0 0 3px #22f0ffaa)}
+.board-pointer circle{fill:var(--pc,#22f0ff);stroke:none;filter:drop-shadow(0 0 3px var(--pc,#22f0ff)) drop-shadow(0 0 7px var(--pc,#22f0ff))}
+.board-pointer text{fill:var(--pc,#22f0ff);stroke:none;font-size:9px;font-weight:700;filter:drop-shadow(0 0 3px var(--pc,#22f0ff))}
 
 /* Pensil: pilihan warna dan tombol hapus gambar */
 .board-pen { display: grid; gap: 8px; }
@@ -90,3 +90,21 @@
 .board-pen-colors button { width: 26px; height: 26px; padding: 0; border: 2px solid #ffffff30; border-radius: 50%; cursor: pointer; }
 .board-pen-colors button[aria-checked="true"] { border-color: #fff; box-shadow: 0 0 0 2px #cfa95f; }
 .board-pen > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* Ganti nama scene: pensil di pojok kartu, form nama di bawahnya. */
+.scene-page-item{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0}
+.scene-page-item>.scene-page-card{flex:1}
+.board-tools-panel .scene-page-item .scene-rename-button,.scene-page-item .scene-rename-button{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:28px;height:28px;min-height:0;padding:0;border:1px solid #ffffff33;border-radius:6px;background:#141c1dd9;color:#f3e5cb;cursor:pointer}
+.scene-page-item .scene-rename-button:hover:not(:disabled){border-color:#d6ae70;color:#ffe2a8}
+.scene-rename{display:flex;flex-wrap:wrap;gap:6px}
+.scene-rename input{flex:1 1 100%;min-width:0;padding:6px 8px;border:1px solid #d6ae70;border-radius:5px;background:#101615;color:#f3e5cb}
+.scene-rename button{flex:1;padding:5px 8px;font-size:12px}
+/* Hapus scene: tempat sampah di samping pensil. */
+.board-tools-panel .scene-page-item .scene-delete-button,.scene-page-item .scene-delete-button{position:absolute;top:10px;right:44px;display:grid;place-items:center;width:28px;height:28px;min-height:0;padding:0;border:1px solid #ffffff33;border-radius:6px;background:#141c1dd9;color:#ffb7aa;cursor:pointer}
+.scene-page-item .scene-delete-button:hover:not(:disabled){border-color:#e0614f;background:#3a1714e6}
+.scene-page-item .scene-delete-button:disabled{opacity:.35;cursor:not-allowed}
+/* Urutkan scene dengan seret-lepas. */
+.scene-page-item[draggable=true]{cursor:grab}
+.scene-page-item.dragging{opacity:.4}
+.scene-page-item.drop-before::before,.scene-page-item.drop-after::after{content:"";position:absolute;top:4px;bottom:4px;width:4px;border-radius:2px;background:#d6ae70;box-shadow:0 0 10px #d6ae70aa;z-index:3}
+.scene-page-item.drop-before::before{left:-9px}
+.scene-page-item.drop-after::after{right:-9px}

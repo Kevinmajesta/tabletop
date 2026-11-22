@@ -17,6 +17,8 @@ import {
   ImagePlus,
   Link2,
   LogIn,
+  Footprints,
+  Rows2,
   MessageCircle,
   Minus,
   MousePointer2,
@@ -29,6 +31,8 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Eye,
+  EyeOff,
   Upload,
   Users,
   X,
@@ -70,13 +74,21 @@ function DiceScene(props: { roll: DiceRoll; onComplete: () => void; zoom?: numbe
 import type { Game } from '../server/minigames';
 import { gameCatalog } from '../server/game-catalog';
 import type { Character } from "../server/characters";
-import { blocksMovement, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, type BoardToken, type Scene } from "../server/tabletop";
+import { blocksMovement, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, type BoardToken, type Scene } from "../server/tabletop";
+import { MinefieldLayer, MinefieldPanel, type MineBurst, type MineMode } from "./Minefield";
+import { pathCells, type Cell } from "../server/minefield";
+import { RuneAltarLayer, RuneAltarPanel } from "./RuneAltar";
 // Gambar peta bebas di mana saja; token minigame boleh keluar tabel tapi snap ke grid di dalam tabel.
 const freeOf = (t?: { prop?: true; minigame?: string }) => (t?.prop ? true : t?.minigame ? ("edge" as const) : false);
 import type { DiceRoll } from "../server/dice-physics";
 import { randomId } from "./random-id";
 
 type Token = BoardToken;
+// Gambar token: putaran (non-prop; prop diputar di wadahnya) lalu cermin kiri-kanan.
+function tokenImageTransform(token: Token): React.CSSProperties | undefined {
+  const parts = [token.rotation && !token.prop ? `rotate(${token.rotation}deg)` : "", token.flipped ? "scaleX(-1)" : ""].filter(Boolean);
+  return parts.length ? { transform: parts.join(" ") } : undefined;
+}
 const conditionDescriptions: Record<string, string> = {
   Prone: "Prone: hanya crawl; serangan melee dari dekat mendapat advantage.",
   Poisoned: "Poisoned: disadvantage pada attack roll dan ability check.",
@@ -124,6 +136,10 @@ type Identity = {
 const getRoomId = () =>
   new URLSearchParams(location.search).get("room")?.toUpperCase() || "";
 const identityKey = (id: string) => `meja-petualang:${id}`;
+// Layar terbelah DM: tiap panel adalah jendela aplikasi sendiri (?view=<scene>&embed=1) dengan scene pilihannya.
+const urlParams = new URLSearchParams(location.search);
+const embedded = urlParams.get("embed") === "1";
+const viewScene = { current: urlParams.get("view") || "" };
 const readIdentity = (id: string): Identity | null => {
   try {
     return JSON.parse(localStorage.getItem(identityKey(id)) || "null");
@@ -153,12 +169,20 @@ function App() {
   // Seleksi grup: Ctrl+klik token atau Shift+seret kotak di peta. Seret salah satu anggota memindahkan semuanya.
   const [group, setGroup] = useState<string[]>([]);
   const [box, setBox] = useState<{ pointerId: number; x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null);
+  // Lantai Jebakan: mode klik kotak, sudut area pertama (GM), dan animasi ledakan.
+  const [mineMode, setMineMode] = useState<MineMode>(null);
+  const [mineCorner, setMineCorner] = useState<Cell | null>(null);
+  // Altar Rune: GM sedang memilih letak (klik kotak kiri-atas).
+  const [altarPick, setAltarPick] = useState(false);
+  const [mineBursts, setMineBursts] = useState<(MineBurst & { sceneId: string })[]>([]);
   const groupDrag = useRef<{ lead: { x: number; y: number }; prop: boolean | "edge"; members: { id: string; x: number; y: number; prop: boolean }[] } | null>(null);
   const groupPositions = useRef<{ id: string; x: number; y: number }[] | null>(null);
   const [openMinigame, setOpenMinigame] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [sidebar, setSidebar] = useState<"chat" | "players">("chat");
-  const [panelOpen, setPanelOpen] = useState(() => window.innerWidth >= 900);
+  const [panelOpen, setPanelOpen] = useState(() => !embedded && window.innerWidth >= 900);
+  // Dua meja (GM): meja bawah menampilkan scene kedua di bawah meja utama; menu tetap satu untuk meja atas.
+  const [dualScene, setDualScene] = useState<string | null>(null);
   const [mapTool, setMapTool] = useState<"select" | "pan">("select");
   const [toolsOpen, setToolsOpen] = useState(false);
   const [imageOpen, setImageOpen] = useState(true);
@@ -310,6 +334,14 @@ function App() {
     }
   }
   const activeScene = room?.scenes?.find((s) => s.id === room.activeSceneId);
+  // Jendela layar terbelah: ingat scene yang sedang dibuka supaya tetap sama saat tersambung ulang atau di-refresh.
+  useEffect(() => {
+    if (!viewScene.current || !room?.activeSceneId || viewScene.current === room.activeSceneId) return;
+    viewScene.current = room.activeSceneId;
+    const url = new URL(location.href);
+    url.searchParams.set("view", room.activeSceneId);
+    history.replaceState(null, "", url);
+  }, [room?.activeSceneId]);
   // Garis grid diatur DM per scene dan berlaku untuk semua pemain.
   const gridVisible = !activeScene?.gridHidden;
   function toggleGrid() {
@@ -335,6 +367,14 @@ function App() {
   const displayMap = activeScene?.map;
   const columns = activeScene?.grid.columns ?? 20;
   const selectedToken = room?.tokens.find((token) => token.id === selected);
+  // Mode klik kotak berakhir saat ladang dihapus, diaktifkan/dikembalikan ke draf, atau scene berganti.
+  const mineState = activeScene?.minefield ? `${activeScene.id}:${activeScene.minefield.armed}` : "";
+  useEffect(() => { setMineMode(null); setMineCorner(null); }, [mineState]);
+  // Altar Rune: posisi token milik penonton ini (untuk menaruh angka), dan batalkan pilih-letak saat scene berganti.
+  const myAltarCells = activeScene?.runeAltar && identity
+    ? (room?.tokens || []).filter((t) => t.ownerId === identity.playerId && !t.prop && !t.minigame).map((t) => ({ x: t.x, y: t.y }))
+    : [];
+  useEffect(() => { setAltarPick(false); }, [activeScene?.id, activeScene?.runeAltar?.armed]);
   const canEditSelected = selectedToken && (isDM || selectedToken.ownerId === identity?.playerId);
   // Stat block yang sedang terbuka ikut pindah ke monster lain yang dipilih DM.
   useEffect(() => {
@@ -358,6 +398,23 @@ function App() {
     if (!canEditSelected || !selectedToken || selectedToken.minigame) return;
     turnToken(selectedToken.id, (selectedToken.rotation ?? 0) + step, true);
   };
+  // R mencerminkan token terpilih (kiri-kanan). Tanpa token terpilih, R tetap membuka penggaris.
+  const flipHotkeyRef = useRef((): boolean => false);
+  flipHotkeyRef.current = () => {
+    if (!canEditSelected || !selectedToken || selectedToken.minigame) return false;
+    flipToken(selectedToken.id, !selectedToken.flipped);
+    return true;
+  };
+  useEffect(() => {
+    const onFlip = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "r" || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if ((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable],[role=dialog],dialog") || document.querySelector("dialog[open]")) return;
+      if (flipHotkeyRef.current()) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    // Capture: jalan sebelum shortcut R (penggaris) di BoardTools.
+    window.addEventListener("keydown", onFlip, true);
+    return () => window.removeEventListener("keydown", onFlip, true);
+  }, []);
   // Esc menutup panel token (Dead/ukuran) dengan melepas pilihan, kecuali saat sedang mengetik.
   useEffect(() => {
     if (!selected && !group.length) return;
@@ -479,7 +536,7 @@ function App() {
     const join = () =>
       socket.emit(
         "room:join",
-        { roomId, ...identity },
+        { roomId, ...identity, ...(viewScene.current ? { view: viewScene.current } : {}) },
         (result: { ok?: boolean; isDM?: boolean; error?: string }) => {
           if (result.ok) {
             socket.emit("room:patches");
@@ -536,6 +593,11 @@ function App() {
           return { ...current, ...patch, ...(scenes ? { scenes } : {}) };
         }),
     );
+    socket.on("mine:blast", ({ sceneId, blasts }: { sceneId: string; blasts: Omit<MineBurst, "id">[] }) => {
+      const added = blasts.map((b) => ({ ...b, sceneId, id: `${Date.now()}-${Math.random()}` }));
+      setMineBursts((current) => [...current, ...added].slice(-24));
+      window.setTimeout(() => setMineBursts((current) => current.filter((b) => !added.includes(b))), 1800);
+    });
     socket.on("token:moved", ({ id, x, y }: { id: string; x: number; y: number }) =>
       setRoom((current) =>
         current
@@ -733,7 +795,7 @@ function App() {
     try {
       const form = new FormData();
       form.append("audio", file);
-      const response = await fetch(`/api/rooms/${roomId}/audio`, { method: "POST", headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "" }, body: form });
+      const response = await fetch(`/api/rooms/${roomId}/audio`, { method: "POST", headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "", "x-view-scene": viewScene.current }, body: form });
       if (!response.ok) throw new Error((await response.json()).error || "Upload audio gagal.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload audio gagal.");
@@ -751,7 +813,7 @@ function App() {
     form.append("image", file);
     const response = await fetch(`/api/rooms/${roomId}/upload/puzzle`, {
       method: "POST",
-      headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "" },
+      headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "", "x-view-scene": viewScene.current },
       body: form,
     });
     const result = await response.json().catch(() => ({}));
@@ -796,6 +858,7 @@ function App() {
           "x-player-id": identity.playerId,
           "x-player-secret": identity.playerSecret,
           "x-dm-key": identity.dmKey || "",
+          "x-view-scene": viewScene.current,
         },
         body: form,
       });
@@ -830,7 +893,7 @@ function App() {
       form.append("aspect", String(aspect));
       const response = await fetch(`/api/rooms/${roomId}/upload/prop`, {
         method: "POST",
-        headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "" },
+        headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "", "x-view-scene": viewScene.current },
         body: form,
       });
       if (!response.ok) throw new Error((await response.json()).error || "Upload gagal.");
@@ -848,6 +911,26 @@ function App() {
       if (timeout || result?.error) setError(result?.error || fallback);
       else done?.(result || {});
     });
+  }
+  // Lantai Jebakan aktif: seretan pemain baru dikirim saat dilepas (jalur lurus dari titik awal),
+  // supaya gerakan tangan yang melenceng di tengah seretan tidak ikut menginjak kotak lain.
+  const commitOnDrop = () => !isDM && !!activeScene?.minefield?.armed;
+  // Lantai Jebakan: kirim aksi dan tangani klik kotak sesuai mode.
+  function mineAction(payload: Record<string, unknown>) {
+    socketRef.current?.timeout(5000).emit("tabletop:action", { ...payload, sceneId: activeScene?.id }, (timeout: Error | null, result?: { error?: string }) => {
+      if (timeout || result?.error) setError(result?.error || "Aksi lantai jebakan gagal.");
+    });
+  }
+  function pickMineCell(cell: Cell) {
+    if (mineMode === "flag") mineAction({ type: "mine:flag", cell });
+    else if (mineMode === "poke") { mineAction({ type: "mine:poke", cell }); setMineMode(null); }
+    else if (mineMode === "entry" || mineMode === "exit") { mineAction({ type: "mine:setup", [mineMode]: cell }); setMineMode(null); }
+    else if (mineMode === "area") {
+      if (!mineCorner) { setMineCorner(cell); return; }
+      mineAction({ type: "mine:setup", area: { a: mineCorner, b: cell } });
+      setMineCorner(null);
+      setMineMode(null);
+    }
   }
   function placeFromLibrary(id: string, at: { x: number; y: number } = { x: 50, y: 50 }) {
     if (!displayMap) { setError("Pasang peta dulu sebelum menaruh token."); return; }
@@ -901,7 +984,7 @@ function App() {
     const moves = drag.members.map((m) => ({ id: m.id, x: clamp(m.x + dx, m.prop), y: clamp(m.y + dy, m.prop) }));
     const blocked = !isDM && !!activeScene && moves.some((m) => {
       const t = room?.tokens.find((item) => item.id === m.id);
-      return !!t && blocksMovement(t, m, activeScene.marks);
+      return !!t && (blocksMovement(t, m, activeScene.marks) || !walkAllowed(activeScene, t, m));
     });
     return { lead, moves, blocked };
   }
@@ -917,7 +1000,7 @@ function App() {
       if (blocked) return;
       groupPositions.current = moves;
       const now = performance.now();
-      if (now - lastTokenMove.current >= 50) {
+      if (!commitOnDrop() && now - lastTokenMove.current >= 50) {
         lastTokenMove.current = now;
         socketRef.current?.emit("token:moveMany", { moves, final: false });
       }
@@ -928,9 +1011,9 @@ function App() {
     }
     const original = room?.tokens.find((t) => t.id === dragging.current);
     const { x, y } = tokenPosition(event, freeOf(original));
-    if (!isDM && original && activeScene && blocksMovement(original, { x, y }, activeScene.marks)) return;
+    if (!isDM && original && activeScene && (blocksMovement(original, { x, y }, activeScene.marks) || !walkAllowed(activeScene, original, { x, y }))) return;
     const now = performance.now();
-    if (now - lastTokenMove.current >= 50) {
+    if (!commitOnDrop() && now - lastTokenMove.current >= 50) {
       lastTokenMove.current = now;
       socketRef.current?.emit("token:move", { id: dragging.current, x, y, final: false });
     }
@@ -960,6 +1043,9 @@ function App() {
   function finishDrag(event: React.PointerEvent) {
     setMovement(null);
     if (!dragging.current || !mapRef.current) return;
+    // Lantai Jebakan: seretan yang batal tidak pernah dikirim, jadi kembalikan token ke titik awal di layar.
+    if (event.type === "pointercancel" && !groupDrag.current && commitOnDrop() && movement?.id === dragging.current)
+      applyLocalMoves([{ id: dragging.current, x: movement.a.x, y: movement.a.y }]);
     if (event.type === "pointercancel") {
       if (groupDrag.current) {
         const back = groupDrag.current.members.map(({ id, x, y }) => ({ id, x, y }));
@@ -1000,7 +1086,7 @@ function App() {
     }
     const token = room?.tokens.find((item) => item.id === dragging.current);
     const destination = tokenPosition(event, freeOf(token));
-    const blockedMove = !isDM && token && activeScene && blocksMovement(token, destination, activeScene.marks);
+    const blockedMove = !isDM && token && activeScene && (blocksMovement(token, destination, activeScene.marks) || !walkAllowed(activeScene, token, destination));
     socketRef.current?.emit("token:move", {
       id: dragging.current,
       ...(blockedMove ? { x: token.x, y: token.y } : destination),
@@ -1028,6 +1114,21 @@ function App() {
       lastTokenTurn.current = now;
       socketRef.current?.emit("tabletop:action", { type: "token:update", sceneId: activeScene?.id, id, rotation: deg });
     }
+  }
+  // Cermin kiri-kanan (tombol R): tampilan lokal langsung berubah, lalu dikirim ke server.
+  function flipToken(id: string, flipped: boolean) {
+    setRoom((current) => {
+      if (!current) return current;
+      const flip = (t: Token) => {
+        if (t.id !== id) return t;
+        const { flipped: _old, ...rest } = t;
+        return flipped ? { ...rest, flipped: true as const } : rest;
+      };
+      return { ...current, tokens: current.tokens.map(flip), scenes: current.scenes?.map((scene) => ({ ...scene, tokens: scene.tokens.map(flip) })) };
+    });
+    socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:update", sceneId: activeScene?.id, id, flipped }, (timeout: Error | null, result?: { error?: string }) => {
+      if (timeout || result?.error) setError(result?.error || "Token gagal dicerminkan.");
+    });
   }
   const turningToken = useRef<string | null>(null);
   function rotationFromPointer(event: React.PointerEvent, tokenEl: HTMLElement, free: boolean) {
@@ -1099,7 +1200,7 @@ function App() {
     const clamp = (v: number, prop: boolean) => Math.round(Math.max(prop ? PROP_MIN : 0, Math.min(prop ? PROP_MAX : 100, v)) * 10000) / 10000;
     const moves = movers.map((t) => ({ id: t.id, x: clamp(t.x + dx * stepX, offTableAllowed(t)), y: clamp(t.y + dy * stepY, offTableAllowed(t)) }));
     // Pemain tidak bisa menembus dinding atau pintu tertutup; seluruh grup ikut berhenti.
-    if (!isDM && moves.some((m) => blocksMovement(movers.find((t) => t.id === m.id)!, m, activeScene.marks))) return true;
+    if (!isDM && moves.some((m) => { const t = movers.find((item) => item.id === m.id)!; return blocksMovement(t, m, activeScene.marks) || !walkAllowed(activeScene, t, m); })) return true;
     applyLocalMoves(moves);
     if (moves.length === 1) socketRef.current?.emit("token:move", { ...moves[0], final: true });
     else socketRef.current?.emit("token:moveMany", { moves, final: true });
@@ -1136,7 +1237,7 @@ function App() {
     );
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${embedded ? " embedded" : ""}`}>
       <div className="session-toolbar" role="region" aria-label="Kontrol sesi">
       <span className="campaign-save-status" role="status">
         {!connected
@@ -1145,6 +1246,18 @@ function App() {
             ? "Gagal menyimpan. Periksa server."
             : ""}
       </span>
+      {isDM && !embedded && (
+        <button type="button" className="split-launch" aria-pressed={!!dualScene} title="Tampilkan scene kedua sebagai meja bawah" onClick={() => {
+          if (dualScene) { setDualScene(null); return; }
+          // Meja bawah: scene tempat pemain dipisahkan (split party), lalu scene utama pemain, lalu scene lain pertama.
+          const top = room?.activeSceneId;
+          const sent = Object.values(room?.playerScenes || {}).find((id) => id !== top && room?.scenes?.some((s) => s.id === id));
+          const main = room?.publishedSceneId && room.publishedSceneId !== top ? room.publishedSceneId : undefined;
+          setDualScene(sent || main || room?.scenes?.find((s) => s.id !== top)?.id || top || null);
+        }}>
+          <Rows2 size={17} aria-hidden="true" /> {dualScene ? "Satu meja" : "Dua meja"}
+        </button>
+      )}
       {isDM && (
         <button
           className="dm-launch"
@@ -1189,6 +1302,7 @@ function App() {
               token={token}
               onClose={() => setMonsterSheet(null)}
               onRoll={(expression, mode, label) => socketRef.current?.emit("dice:roll", { expression, mode, label })}
+              onUpdate={(patch) => socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:update", sceneId: activeScene?.id, id: token.id, ...patch }, (timeout: Error | null, result?: { error?: string }) => { if (timeout || result?.error) setError(result?.error || "HP gagal diubah."); })}
             />
           </Suspense>
         ) : null;
@@ -1360,7 +1474,7 @@ function App() {
             <Users size={20} /><span className="rail-label">Party</span>
           </button>
         </nav>
-        <main className="stage">
+        <main className={`stage${dualScene && isDM && !embedded ? " dual" : ""}`}>
           <div
             className={`map-viewport${libraryDrop ? " library-drop" : ""}`}
             ref={boardRef}
@@ -1445,6 +1559,27 @@ function App() {
                   />
                 )}
                 {activeScene?.weather && <div className={`weather weather-${activeScene.weather}`} aria-hidden="true"><i /><i /></div>}
+                {activeScene?.minefield && (
+                  <MinefieldLayer
+                    field={activeScene.minefield}
+                    grid={activeScene.grid}
+                    dm={isDM}
+                    mode={mineMode}
+                    areaStart={mineCorner}
+                    bursts={mineBursts.filter((b) => b.sceneId === activeScene.id)}
+                    onPick={pickMineCell}
+                    preview={movement && commitOnDrop() ? pathCells(movement.a, movement.b, activeScene.grid) : undefined}
+                  />
+                )}
+                {activeScene?.runeAltar && (
+                  <RuneAltarLayer
+                    altar={activeScene.runeAltar}
+                    dm={isDM}
+                    picking={altarPick}
+                    onPick={(a, b) => { mineAction({ type: "altar:setup", rect: { a, b } }); setAltarPick(false); }}
+                    standing={myAltarCells}
+                  />
+                )}
                 {[...(room?.tokens || [])].sort((a, b) => Number(!!b.prop) - Number(!!a.prop)).map((token) => (
                   <button
                     key={token.id}
@@ -1516,14 +1651,14 @@ function App() {
                     }}
                     title={token.name}
                   >
-                    {token.minigame ? <div className="minigame-token-mark" aria-hidden="true">{isDM ? gameCatalog[token.minigame].mark : '?'}</div> : <img src={token.image} alt={token.name} loading="lazy" decoding="async" style={token.rotation && !token.prop ? { transform: `rotate(${token.rotation}deg)` } : undefined} />}
+                    {token.minigame ? <div className="minigame-token-mark" aria-hidden="true">{isDM ? gameCatalog[token.minigame].mark : '?'}</div> : <img src={token.image} alt={token.name} loading="lazy" decoding="async" style={tokenImageTransform(token)} />}
                     {selected === token.id && group.length < 2 && !token.minigame && (isDM || token.ownerId === identity.playerId) && mapTool === "select" && (
                       <span
                         className="token-rotate-handle"
                         role="slider"
                         aria-label={`Putar ${token.name}`}
                         aria-valuenow={token.rotation ?? 0}
-                        title="Seret untuk memutar (Shift: bebas) · Q/E memutar 15°"
+                        title="Seret untuk memutar (Shift: bebas) · Q/E memutar 15° · R mencerminkan"
                         style={{ transform: `translateX(-50%) scale(${handleScaleFor(token.size)})` }}
                         onClick={(e) => e.stopPropagation()}
                         onPointerDown={(e) => {
@@ -1616,6 +1751,7 @@ function App() {
               <BoardTools
                 scene={activeScene}
                 publishedSceneId={room?.publishedSceneId}
+                memberOrder={(room?.members || []).map((m) => m.id)}
                 players={(room?.members || []).filter((m) => !m.dm && m.id !== identity.playerId).map((m) => ({ id: m.id, name: m.name, online: m.online }))}
                 playerScenes={room?.playerScenes}
                 scenes={room?.scenes || []}
@@ -1636,6 +1772,25 @@ function App() {
                 }
               />
             </Suspense>
+          )}
+          {dualScene && isDM && !embedded && room && (
+            <section className="dual-board" aria-label="Meja bawah">
+              <header>
+                <strong>Meja bawah</strong>
+                <select aria-label="Scene meja bawah" value={dualScene} onChange={(e) => setDualScene(e.target.value)}>
+                  {(room.scenes || []).map((s) => <option key={s.id} value={s.id}>{s.name}{s.id === room.activeSceneId ? " (juga di atas)" : ""}</option>)}
+                </select>
+                <button type="button" title="Pindahkan scene meja bawah ke atas supaya bisa diatur lewat menu" onClick={() => {
+                  const top = room.activeSceneId;
+                  if (!top || top === dualScene) return;
+                  socketRef.current?.emit("tabletop:action", { type: "scene:activate", sceneId: top, id: dualScene });
+                  setDualScene(top);
+                }}>⇅ Tukar</button>
+                <span>Menu di kiri dan atas mengatur meja atas. Token di meja bawah tetap bisa digeser.</span>
+                <button type="button" className="dual-close" aria-label="Tutup meja bawah" onClick={() => setDualScene(null)}><X size={15} aria-hidden="true" /></button>
+              </header>
+              <iframe key={dualScene} title="Meja bawah" src={`?room=${encodeURIComponent(roomId)}&view=${encodeURIComponent(dualScene)}&embed=1`} />
+            </section>
           )}
           <div className="map-controls">
             <button
@@ -1685,6 +1840,36 @@ function App() {
                 ? "Unggah peta lewat alat gambar untuk mulai"
                 : "Menunggu peta dari Dungeon Master"}
           </div>
+          {/* Pojok kanan bawah: panel Lantai Jebakan di atas, Jarak tempuh di bawah (kiri bawah dipakai panel token). */}
+          {(activeScene?.walkMeter || (activeScene?.minefield && (isDM || activeScene.minefield.armed)) || (activeScene?.runeAltar && (isDM || activeScene.runeAltar.armed))) && <div className="corner-stack">
+          {activeScene?.runeAltar && (isDM || activeScene.runeAltar.armed) && (
+            <RuneAltarPanel altar={activeScene.runeAltar} dm={isDM} connected={connected} playerId={identity.playerId} members={room?.members || []} standing={myAltarCells} picking={altarPick} setPicking={setAltarPick} act={mineAction} gridColumns={activeScene.grid.columns} />
+          )}
+          {activeScene?.minefield && (isDM || activeScene.minefield.armed) && (
+            <MinefieldPanel field={activeScene.minefield} dm={isDM} connected={connected} mode={mineMode} setMode={(m) => { setMineMode(m); setMineCorner(null); }} act={mineAction} />
+          )}
+          {activeScene?.walkMeter && (() => {
+            // Jarak tempuh (mis. maze): pemain melihat token miliknya, GM melihat token yang sudah bergerak.
+            const walked = activeScene.walked || {};
+            const unit = activeScene.grid.unit;
+            const limit = activeScene.walkLimit;
+            const rows = (room?.tokens || []).filter((t) => !t.prop && !t.minigame && (isDM ? (walked[t.id] ?? 0) > 0 || t.id === selected : t.ownerId === identity?.playerId));
+            return (
+              <div className="walk-meter" role="status" aria-label="Jarak tempuh">
+                <strong><Footprints size={14} aria-hidden="true" /> Jarak tempuh{limit ? ` · batas ${limit} ${unit}` : ""}</strong>
+                {rows.length ? rows.map((t) => {
+                  const used = Math.round(walked[t.id] ?? 0);
+                  return <div key={t.id} className={limit && used >= limit ? "walk-done" : undefined}><span>{t.name}</span><b>{used}{limit ? ` / ${limit}` : ""} {unit}</b></div>;
+                }) : <div><span>{isDM ? "Belum ada yang bergerak" : "Tidak ada token"}</span></div>}
+                {isDM && (
+                  <button type="button" disabled={!connected || !Object.keys(walked).length} onClick={() => socketRef.current?.emit("tabletop:action", { type: "walk:reset", sceneId: activeScene.id })}>
+                    <RotateCcw size={13} aria-hidden="true" /> Reset
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+          </div>}
           {!panelOpen && (
             <button
               className="sidebar-toggle"
@@ -1782,6 +1967,17 @@ function App() {
                   if (timeout || result?.error) setError(result?.error || 'Status Dead gagal diperbarui.');
                 });
               }}>{selectedToken.dead ? 'Batalkan Dead' : 'Dead'}</button>}
+              {isDM && (() => {
+                // Sembunyikan/munculkan token untuk pemain. Pilihan grup ikut semua.
+                const ids = group.length > 1 ? group : [selectedToken.id];
+                const hide = !selectedToken.hidden;
+                return <button className="token-visibility" disabled={!connected} aria-pressed={!!selectedToken.hidden} title={hide ? "Sembunyikan dari pemain" : "Munculkan ke pemain"} onClick={() => {
+                  for (const id of ids)
+                    socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:update", sceneId: activeScene?.id, id, hidden: hide }, (timeout: Error | null, result?: { error?: string }) => {
+                      if (timeout || result?.error) setError(result?.error || "Status tampil token gagal diperbarui.");
+                    });
+                }}>{selectedToken.hidden ? <><EyeOff size={14} /> Tersembunyi · Munculkan</> : <><Eye size={14} /> Terlihat · Sembunyikan</>}</button>;
+              })()}
               {!selectedToken.minigame && !selectedToken.prop && selectedToken.image && !(room?.library || []).some((item) => item.image === selectedToken.image && item.ownerId === selectedToken.ownerId) && (
                 <button className="lib-save" disabled={!connected} title="Simpan token ini ke Gudang supaya bisa dipakai lagi di peta lain" onClick={() => libraryCall("library:save", selectedToken.id, "Token gagal disimpan ke gudang.")}>
                   <Package size={14} /> Simpan ke Gudang
@@ -1984,7 +2180,24 @@ function App() {
             <>
               <div className="chat-topline">
                 <span>OBROLAN PARTY</span>
-                <span>{room?.messages.length || 0} PESAN</span>
+                <span className="chat-topline-right">
+                  {room?.messages.length || 0} PESAN
+                  {isDM && !!room?.messages.length && (
+                    <button
+                      type="button"
+                      className="chat-clear"
+                      title="Hapus semua pesan (khusus DM)"
+                      onClick={() => {
+                        if (!window.confirm(`Hapus semua ${room?.messages.length} pesan obrolan? Ini tidak bisa dibatalkan.`)) return;
+                        socketRef.current?.timeout(5000).emit("chat:clear", (timeout: Error | null, result?: { error?: string }) => {
+                          if (timeout || result?.error) setError(result?.error || "Obrolan gagal dihapus.");
+                        });
+                      }}
+                    >
+                      <Trash2 size={13} /> Hapus
+                    </button>
+                  )}
+                </span>
               </div>
               <div className="messages">
                 {!room?.messages.length && <div className="chat-intro">

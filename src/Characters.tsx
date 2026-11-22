@@ -15,6 +15,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Dice5,
+  Swords,
+  Sparkles,
+  Backpack,
+  Star,
+  Moon,
+  NotebookPen,
 } from "lucide-react";
 import {
   abilities,
@@ -1642,16 +1648,18 @@ export default function Characters({
                   </div>
                   <div className="sheet2-main">
                 <nav className="sheet-navigation" aria-label="Bagian character sheet">
-                  {[
-                    ["combat", "Combat"],
-                    ["spells", "Spells"],
-                    ["equipment", "Inventory"],
-                    ["features", "Features"],
-                    ["resources", "Rest & Resource"],
-                    ["notes", "Notes"],
-                  ].map(([id, label]) => (
+                  {([
+                    ["combat", "Combat", Swords, 0],
+                    ["spells", "Spells", Sparkles, character.sheet.spells?.length || 0],
+                    ["equipment", "Inventory", Backpack, character.sheet.equipment.filter((e) => !["cp", "sp", "ep", "gp", "pp"].includes(e.id)).length],
+                    ["features", "Features", Star, 0],
+                    ["resources", "Rest & Resource", Moon, 0],
+                    ["notes", "Notes", NotebookPen, 0],
+                  ] as const).map(([id, label, Icon, count]) => (
                     <button key={id} aria-pressed={sheetTab === id} onClick={() => setSheetTab(id)}>
-                      {label}
+                      <Icon size={16} aria-hidden="true" />
+                      <span>{label}</span>
+                      {count > 0 && <b className="sheet-tab-count">{count}</b>}
                     </button>
                   ))}
                 </nav>
@@ -1746,7 +1754,7 @@ export default function Characters({
                   </p>
                   <fieldset>
                     <legend>Resource class</legend>
-                    <div className="character-form">
+                    <div className="character-form character-resources">
                       {resources(character.build, character.sheet).map(
                         (resource) => (
                           <label key={resource.id}>

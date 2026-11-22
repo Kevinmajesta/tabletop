@@ -283,3 +283,33 @@
 .mastery-sheet li strong { font-size: 13px; color: #f4ead8; }
 .mastery-sheet li p { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: #cfc7bb; }
 .mastery-missing { margin-left: 4px; color: var(--muted); font-size: 11px; }
+
+/* ---------- Sheet penuh: menu tab dan isi tab lebih rapi ---------- */
+/* Menu tab: enam kotak sama lebar dengan ikon, garis emas di tab aktif, tetap menempel di atas saat digulir. */
+.character-dialog .sheet2-main .sheet-navigation { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; flex-wrap: nowrap; padding: 0; margin: 0 0 16px; background: #161b1ef5; border: 1px solid #ffffff17; border-radius: 12px; overflow: hidden; box-shadow: 0 6px 18px #0000004d; z-index: 4; }
+.character-dialog .sheet2-main .sheet-navigation button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 60px; padding: 9px 4px 8px; border: 0; border-right: 1px solid #ffffff0f; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+.character-dialog .sheet2-main .sheet-navigation button:last-child { border-right: 0; }
+.character-dialog .sheet2-main .sheet-navigation button svg { opacity: .75; transition: transform .15s ease, opacity .15s ease; }
+.character-dialog .sheet2-main .sheet-navigation button:hover { background: #ffffff08; color: #f4ead8; }
+.character-dialog .sheet2-main .sheet-navigation button:hover svg { opacity: 1; transform: translateY(-1px); }
+.character-dialog .sheet2-main .sheet-navigation button[aria-pressed=true] { background: linear-gradient(180deg, #dfbb801f, #dfbb8008); color: var(--gold); border-color: #ffffff0f; }
+.character-dialog .sheet2-main .sheet-navigation button[aria-pressed=true] svg { opacity: 1; color: var(--gold); }
+.character-dialog .sheet2-main .sheet-navigation button[aria-pressed=true]::after { content: ""; position: absolute; left: 18%; right: 18%; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--gold); }
+.character-dialog .sheet2-main .sheet-navigation .sheet-tab-count { position: absolute; top: 4px; left: calc(50% + 11px); min-width: 18px; height: 17px; padding: 0 5px; border-radius: 9px; background: #dfbb80; color: #17201f; font: 700 10px/17px system-ui, sans-serif; text-align: center; }
+
+/* Judul bagian di dalam tab: label kecil, tidak bersaing dengan menu. */
+.character-dialog .sheet2-main .sheet-section > h3 { font: 700 11px/1.4 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: #a6afad; margin: 4px 0 10px; }
+
+/* Combat: kartu serangan rapi, tombol roll seragam. */
+.character-dialog .sheet2-main .sheet-section .character-attack { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; padding: 12px 14px; margin: 8px 0; border: 1px solid #ffffff14; border-radius: 12px; background: #ffffff06; }
+.character-dialog .sheet2-main .sheet-section .character-attack:hover { border-color: #dfbb8040; background: #dfbb8008; }
+.character-dialog .sheet2-main .sheet-section .character-attack > strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font: 600 17px/1.2 Georgia, serif; color: #f4ead8; }
+.character-dialog .sheet2-main .sheet-section .character-attack .action-economy-toggle { min-height: 0; padding: 3px 9px; border: 1px solid #ffffff22; border-radius: 999px; background: transparent; color: #a6afad; font: 500 11px/1.3 system-ui, sans-serif; text-decoration: none; }
+.character-dialog .sheet2-main .sheet-section .character-attack .action-economy-toggle:hover { color: #f4ead8; border-color: #dfbb8066; }
+.character-dialog .sheet2-main .sheet-section .character-attack > button { min-width: 116px; min-height: 46px; padding: 6px 12px; border: 1px solid #dfbb8055; border-radius: 10px; background: #dfbb800f; color: #f4ead8; font-weight: 600; font-variant-numeric: tabular-nums; }
+.character-dialog .sheet2-main .sheet-section .character-attack > button:hover:not(:disabled) { background: #dfbb8026; border-color: var(--gold); }
+
+/* Rest & Resource: angka kecil dalam kartu ringkas, bukan kolom selebar layar. */
+.character-dialog .sheet2-main .sheet-section .character-resources { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.character-dialog .sheet2-main .sheet-section .character-resources > label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid #ffffff14; border-radius: 10px; background: #ffffff05; color: #d7cfbf; font-size: 12px; }
+.character-dialog .sheet2-main .sheet-section .character-resources > label input { flex: none; width: 74px; height: 36px; min-height: 0; padding: 4px 6px; text-align: center; font-variant-numeric: tabular-nums; }

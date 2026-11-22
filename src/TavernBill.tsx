@@ -17,9 +17,9 @@ export default function TavernBill({ game, disabled, send, playerId, name, dm }:
   const [drafts, setDrafts] = useState<string[]>(tavernNotes.map(() => ''));
   const [reward, setReward] = useState<string | null>(null);
   const rules = <GameRules phase={game.phase}>
-    <p>Pemilik tavern menyimpan petunjuk berikutnya di dalam peti berkunci. Ia hanya mau membukanya kalau kalian bisa <strong>menghitung tiga nota tagihan lama</strong> dengan benar.</p>
+    {/* <p>Pemilik tavern menyimpan petunjuk berikutnya di dalam peti berkunci. Ia hanya mau membukanya kalau kalian bisa <strong>menghitung tiga nota tagihan lama</strong> dengan benar.</p> */}
     <p>Semua angka diambil dari <strong>menu tavern</strong>. Baca juga <strong>Aturan Rumah</strong> di bawah menu, karena ada promo, potongan, dan denda yang ikut dihitung. Ingat: 1 gp = 10 sp = 100 cp.</p>
-    <p>Setiap jawaban ditulis dalam <strong>cp</strong>. Kalian berbagi {tavernChances} kesempatan salah. Kalau habis, pemilik tavern menolak membuka peti.</p>
+    <p>Setiap jawaban ditulis dalam <strong>cp</strong>.</p>
   </GameRules>;
   if (!t) return <section className="mg-skin tavern-skin" data-phase={game.phase}>{rules}</section>;
 
@@ -60,7 +60,7 @@ export default function TavernBill({ game, disabled, send, playerId, name, dm }:
       <article className="tv-menu" aria-label="Menu tavern">
         <header>
           <small>Selamat datang di</small>
-          <h3>Tavern Tanduk Emas</h3>
+          <h3>Tavern Selsun</h3>
           <span className="tv-flourish" aria-hidden="true">✦</span>
         </header>
         {tavernMenu.map(sec => (

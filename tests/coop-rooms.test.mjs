@@ -16,10 +16,13 @@ test('two-room puzzle enforces teams, hides other room, exchanges keys and finis
  assert.ok(!JSON.stringify(a).includes('KAPKG'));assert.ok(!JSON.stringify(b).includes('answer'));
  const first='FANI BERADA DUA KURSI SEARAH JARUM JAM DARI EKA';
  assert.equal(act(g,'c','coop:cipher',{answer:first}),null);
- // Sandi kedua bisa dijawab tanpa menunggu TTS (tim sandi boleh mendekripsi duluan kalau sudah tahu kuncinya).
- assert.equal(act(g,'c','coop:cipher',{answer:'ANI DAN BUDI TERPISAH DUA ORANG MELALUI JALUR TERPENDEK DAN DODI BERADA DUA KURSI SEARAH JARUM JAM DARI BUDI'}),null);
+ // Tidak ada sandi Vigenère lagi: setelah Morse, tim sandi langsung ke Transposisi.
+ assert.equal(g.coop.cipherStage,1);
  for(const id of ['7M','5T','9T','15M','12T']) {const e=g.coop.crossword.crosswordEntries.find(e=>e.id===id);assert.equal(act(g,'a','coop:crossword',{id,answer:e.answer}),null);}
- assert.equal(gameView(g,'a',false).coop.clues.length,5);
+ // Tim kursi: penjelasan + 4 petunjuk kursi + 2 petunjuk dari TTS (masih terkunci: baru 5 dari 19 jawaban).
+ assert.equal(gameView(g,'a',false).coop.clues.length,7);
+ assert.equal(gameView(g,'a',false).coop.clues.filter(c=>c.startsWith('🔒')).length,2);
+ assert.ok(!JSON.stringify(gameView(g,'a',false).coop.clues).includes('ANI DAN BUDI'));
  const last = gameView(g,'c',false).coop;
  assert.match(last.cipher, /Transposisi/);
  assert.doesNotMatch(last.cipher, /Vigenere/);
@@ -44,12 +47,16 @@ test('two-room puzzle enforces teams, hides other room, exchanges keys and finis
  assert.ok(gameView(g,'a',false).coop.reward);assert.equal(gameView(g,'c',false).coop.reward,undefined);
  for (const answer of ['CAHAYA FAJAR', '', code.slice(0, -1), code + '0', last.fragments.map(f => f.text).join('')]) {
   assert.ok(act(g,'d','coop:cipher',{answer}));
-  assert.equal(g.coop.cipherStage, 2);
+  assert.equal(g.coop.cipherStage, 1);
  }
  assert.equal(act(g,'d','coop:cipher',{answer:code.match(/.{2}/g).join(' ')}),null);
  assert.ok(gameView(g,'c',false).coop.clues.includes(code));
  assert.ok(act(g,'a','coop:final',{answer:code}));
  for(const e of g.coop.crossword.crosswordEntries)act(g,'a','coop:crossword',{id:e.id,answer:e.answer});
+ // TTS selesai: kedua petunjuk tambahan terbuka.
+ assert.ok(gameView(g,'a',false).coop.clues.some(c=>/ANI DAN BUDI TERPISAH DUA ORANG/.test(c)));
+ assert.ok(gameView(g,'a',false).coop.clues.some(c=>/DODI BERADA DUA KURSI SEARAH JARUM JAM DARI BUDI/.test(c)));
+ assert.ok(!gameView(g,'a',false).coop.clues.some(c=>c.startsWith('🔒')));
  for (const answer of ['CAHAYA FAJAR', 'wrong', '', code.slice(0, -1), code + '0']) {
   assert.ok(act(g,'a','coop:final',{answer}));
   assert.equal(g.phase, 'open');
@@ -63,7 +70,7 @@ test('actual seating constraints have one solution; neither room alone determine
  const names=['ANI','BUDI','CITRA','DODI','EKA','FANI','GALIH','HANA','IWAN'];
  const solutions=[],counts={chairs:0,cipher:0};let checked=0;
  function matches(rule,p){const a=p.indexOf(rule.a);if(rule.kind==='seat')return a===rule.value;const b=p.indexOf(rule.b);return rule.kind==='clockwise'?(b-a+9)%9===rule.value:Math.min((b-a+9)%9,(a-b+9)%9)===rule.value;}
- function visit(prefix,left){if(!left.length){checked++;if(seatRules.every(r=>matches(r,prefix)))solutions.push(prefix);for(const room of ['chairs','cipher'])if(seatRules.filter(r=>room==='chairs'?r.room==='chairs':r.room!=='chairs').every(r=>matches(r,prefix)))counts[room]++;return;}for(const name of left)visit([...prefix,name],left.filter(n=>n!==name));}
+ function visit(prefix,left){if(!left.length){checked++;if(seatRules.every(r=>matches(r,prefix)))solutions.push(prefix);for(const room of ['chairs','cipher'])if(seatRules.filter(r=>room==='chairs'?r.room!=='morse':r.room==='morse').every(r=>matches(r,prefix)))counts[room]++;return;}for(const name of left)visit([...prefix,name],left.filter(n=>n!==name));}
  visit([],names);assert.equal(checked,362880);assert.equal(solutions.length,1);assert.deepEqual(solutions[0],seatSolution);assert.ok(counts.chairs>1);assert.ok(counts.cipher>1);assert.notDeepEqual(seatSolution,names);
 });
 test('GM mendapat kunci jawaban lengkap Dua Ruangan, pemain tidak', () => {
@@ -71,9 +78,9 @@ test('GM mendapat kunci jawaban lengkap Dua Ruangan, pemain tidak', () => {
  assert.equal(act(g, 'gm', 'coop:assign', { teams: [['a', 'b'], ['c', 'd']] }, true), null);
  assert.equal(act(g, 'gm', 'start', {}, true), null);
  const key = gameView(g, 'gm', true).coop.key;
- assert.deepEqual(key.map(s => s.title.split(' ')[0]), ['Teka-teki', 'Susunan', 'Sandi', 'Sandi', 'Sandi']);
+ assert.deepEqual(key.map(s => s.title.split(' ')[0]), ['Teka-teki', 'Susunan', 'Petunjuk', 'Sandi', 'Sandi']);
  const text = JSON.stringify(key);
  for (const e of g.coop.crossword.crosswordEntries) assert.ok(text.includes(`${e.id}: ${e.answer}`), e.id);
- assert.ok(text.includes('Kursi 1: HANA') && text.includes('KAPKG') && text.includes('832659147238954761'));
+ assert.ok(text.includes('Kursi 1: HANA') && !text.includes('Vigen') && text.includes('832659147238954761'));
  for (const id of ['a', 'c', 'x']) assert.equal(gameView(g, id, false).coop.key, undefined);
 });

@@ -5,8 +5,8 @@ export type Mark = { id: string; ownerId: string; kind: 'line' | 'circle' | 'con
 // Efek suasana di atas peta, dipilih DM per scene.
 export const weathers = ['rain', 'storm', 'snow', 'fog', 'night', 'torch'] as const;
 export type Weather = typeof weathers[number];
-export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; combat: { active: boolean; round: number; turn: number; ids: string[] } };
-export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
+export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
+export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
 // Batas posisi (persen peta) untuk gambar peta/prop: boleh keluar dari tabel sampai 1,5× ukuran peta.
 export const PROP_MIN = -150, PROP_MAX = 250;
 // Gambar peta dan token minigame boleh ditaruh di luar tabel.
@@ -22,6 +22,17 @@ export function distance(a: Point, b: Point, grid: Grid) {
   const x = Math.abs(a.x - b.x) / 100 * grid.columns;
   const y = Math.abs(a.y - b.y) / 100 * grid.columns * grid.height / grid.width;
   return (grid.diagonal === 'grid' ? Math.max(x, y) : Math.hypot(x, y)) * grid.distance;
+}
+// Penghitung jarak tempuh (mis. scene maze): jarak yang ditempuh tiap token sejak giliran berganti atau GM mereset.
+// Batas per giliran (opsional): gerakan yang membuat total melewati batas ditolak.
+export function walkAllowed(scene: Scene, token: BoardToken, to: Point) {
+  if (!scene.walkMeter || !scene.walkLimit || token.prop || token.minigame) return true;
+  return (scene.walked?.[token.id] ?? 0) + distance(token, to, scene.grid) <= scene.walkLimit + 1e-6;
+}
+export function addWalk(scene: Scene, token: BoardToken, to: Point) {
+  if (!scene.walkMeter || token.prop || token.minigame) return;
+  const walked = (scene.walked ??= {});
+  walked[token.id] = Math.round(((walked[token.id] ?? 0) + distance(token, to, scene.grid)) * 100) / 100;
 }
 export function blocked(a: Point, b: Point, marks: Mark[], pad = 0) {
   // pad extends each wall at both ends so sight rays cannot slip through hairline gaps at wall joints

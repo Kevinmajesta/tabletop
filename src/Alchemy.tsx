@@ -14,7 +14,6 @@ export default function Alchemy({ game, disabled, send, playerId, name, dm }: { 
   // Salinan lokal slot supaya klik beruntun tidak saling menimpa sebelum server menjawab.
   const [draft, setLocalDraft] = useSyncedDraft<number[]>(t?.draft ?? [], v => v.join(','));
   const rules = <GameRules phase={game.phase}>
-    <p>Lemari sang alkemis terkunci <strong>tiga segel</strong>. Di dinding terukir tabel periodik. Setiap segel dibuka dengan menyusun unsur yang tepat.</p>
     <p>Klik sebuah unsur untuk melihat golongan, periode, kategori, dan wujudnya, lalu masukkan ke slot segel. Slot dipakai bersama, jadi semua orang melihat susunan yang sama.</p>
     <p>Tidak ada batas percobaan. Setiap kali segel dicoba, jawabannya hanya benar atau salah, tanpa petunjuk bagian mana yang keliru. Segel ketiga butuh jawaban dua segel sebelumnya.</p>
   </GameRules>;

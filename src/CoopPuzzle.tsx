@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { Armchair, Check, DoorClosed, DoorOpen, Grid3x3, KeyRound, ScrollText } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Armchair, Check, DoorClosed, DoorOpen, Grid3x3, KeyRound, Play, ScrollText } from 'lucide-react';
 import type { Game } from '../server/minigames';
 import Crossword from './Crossword';
 import './coop.css';
@@ -12,8 +12,50 @@ type Props = {
   members: { id: string; name: string; online: boolean; dm: boolean }[];
 };
 const names = ['ANI', 'BUDI', 'CITRA', 'DODI', 'EKA', 'FANI', 'GALIH', 'HANA', 'IWAN'];
-const extractKeys = ['7M', '5T', '9T', '15M', '12T'];
-const cipherStages = ['Morse', 'Vigenère', 'Transposisi'];
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+// Rekaman Morse sekali jalan: tidak bisa dijeda, dimundurkan, dilompati, atau dipercepat.
+// Tombol putar baru aktif lagi setelah rekaman selesai sampai akhir.
+function MorseAudio({ src }: { src: string }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const active = useRef(false); // sedang dalam satu putaran penuh (dibaca event audio, jadi tidak boleh basi)
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [error, setError] = useState('');
+  // Dialog ditutup: hentikan rekaman tanpa memicu lanjut-otomatis di bawah.
+  const closing = useRef(false);
+  useEffect(() => { closing.current = false; return () => { closing.current = true; active.current = false; audio.current?.pause(); }; }, []);
+  const start = () => {
+    const a = audio.current;
+    if (!a || playing) return;
+    setError('');
+    a.currentTime = 0;
+    a.playbackRate = 1;
+    active.current = true;
+    setPlaying(true);
+    a.play().catch(() => { active.current = false; setPlaying(false); setError('Audio gagal diputar. Coba tekan lagi.'); });
+  };
+  return (
+    <div className="coop-morse-audio">
+      <audio ref={audio} src={src} preload="auto"
+        onLoadedMetadata={event => setDuration(event.currentTarget.duration || 0)}
+        onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
+        onRateChange={event => { if (event.currentTarget.playbackRate !== 1) event.currentTarget.playbackRate = 1; }}
+        // Jeda dari luar (mis. tombol media keyboard) dilanjutkan lagi selama rekaman belum selesai.
+        onPause={event => { const a = event.currentTarget; if (!closing.current && active.current && !a.ended) window.setTimeout(() => { if (!closing.current && active.current && a.paused && !a.ended) a.play().catch(() => undefined); }, 0); }}
+        onEnded={() => { active.current = false; setPlaying(false); setTime(0); }} />
+      <button type="button" className="coop-primary" disabled={playing} onClick={start}>
+        <Play size={16} aria-hidden="true" />{playing ? 'Sedang diputar…' : 'Putar sandi'}
+      </button>
+      <div className="coop-morse-progress" role="progressbar" aria-label="Posisi rekaman" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(time)}>
+        <i style={{ width: duration ? `${(time / duration) * 100}%` : '0%' }} />
+      </div>
+      <small>{clock(time)} / {duration ? clock(duration) : '–:––'}</small>
+      {error && <small role="alert">{error}</small>}
+    </div>
+  );
+}
+const cipherStages = ['Morse', 'Transposisi'];
 const nameRe = new RegExp(`\\b(${names.join('|')})\\b`, 'gi');
 
 // Petunjuk dari server ditulis KAPITAL semua. Ubah ke kalimat biasa supaya enak dibaca, dan tebalkan nama orang.
@@ -78,7 +120,7 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
   if (!chairs && !cipher) return <p className="coop-waiting">Kamu penonton. Kedua tim sedang bertukar petunjuk.</p>;
 
   const ttsSolved = coop.crossword?.crosswordSolved?.length;
-  const cipherDone = Math.min(coop.cipherStage, 3);
+  const cipherDone = Math.min(coop.cipherStage, cipherStages.length);
   const room = dm ? 'dm' : coop.room;
   const lines = (coop.cipher || '').split('\n');
   const cipherIntro = lines[0];
@@ -106,10 +148,10 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
           <span>Susunan kursi</span>
           <strong>{coop.seatDone ? <><Check size={16} aria-hidden="true" /> Selesai</> : 'Disusun'}</strong>
         </li>
-        <li data-done={cipherDone === 3 || undefined}>
+        <li data-done={cipherDone === cipherStages.length || undefined}>
           <span>Sandi</span>
-          <strong>{cipherDone}<small>/3</small></strong>
-          <span className="coop-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} data-on={i < cipherDone || undefined} />)}</span>
+          <strong>{cipherDone}<small>/{cipherStages.length}</small></strong>
+          <span className="coop-dots" aria-hidden="true">{cipherStages.map((_, i) => <i key={i} data-on={i < cipherDone || undefined} />)}</span>
         </li>
         <li data-done={coop.finalDone || undefined}>
           <span>Pintu</span>
@@ -147,11 +189,7 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
 
       <div className="coop-main">
         {chairs && <section hidden={panel !== 'tts'} className="coop-panel">
-          <div className="coop-extract">
-            <span className="coop-kicker">Ekstraksi untuk tim sandi</span>
-            <p>Ambil huruf pertama dari jawaban berikut, sesuai urutan:</p>
-            <ol>{extractKeys.map(key => <li key={key}>{key}</li>)}</ol>
-          </div>
+          <p className="coop-tts-note">Setiap jawaban TTS mendekatkan kalian ke dua petunjuk kursi tersembunyi: satu terbuka saat separuh TTS terisi, satu lagi saat TTS selesai.</p>
           {coop.crossword ? <Crossword key={`${game.tokenId}-${game.round}`} game={coop.crossword} disabled={locked} send={action => send({ ...action, type: 'coop:crossword' })} /> : <p>Menunggu papan TTS.</p>}
         </section>}
 
@@ -188,11 +226,12 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
             {cipherStages.map((name, i) => <li key={name} data-state={i < coop.cipherStage ? 'done' : i === coop.cipherStage ? 'current' : 'later'}><span>{i < coop.cipherStage ? <Check size={14} aria-hidden="true" /> : i + 1}</span>{name}</li>)}
           </ol>
           {coop.cipher ? <>
-            <p className="coop-cipher-intro">{cipherIntro}</p>
+            {!coop.audio && <p className="coop-cipher-intro">{cipherIntro}</p>}
+            {coop.audio && <MorseAudio src={coop.audio} />}
             {cipherBody && <pre className="coop-cipher-text">{cipherBody}</pre>}
             {!!coop.fragments?.length && <div className="coop-fragments" aria-label="Sembilan pasangan angka">{coop.fragments.map(fragment => <div key={fragment.name}><small>{fragment.name}</small><strong>{fragment.text}</strong></div>)}</div>}
-            {coop.cipherStage < 3 && <form className="coop-answer" onSubmit={event => { event.preventDefault(); if (!locked && cipherAnswer.trim()) send({ type: 'coop:cipher', answer: cipherAnswer.trim() }); }}>
-              <label>{coop.cipherStage >= 2 ? 'Kode pintu 18 digit' : 'Jawaban sandi'}<input value={cipherAnswer} onChange={event => setCipherAnswer(event.target.value)} disabled={locked} autoComplete="off" /></label>
+            {coop.cipherStage < cipherStages.length && <form className="coop-answer" onSubmit={event => { event.preventDefault(); if (!locked && cipherAnswer.trim()) send({ type: 'coop:cipher', answer: cipherAnswer.trim() }); }}>
+              <label>{coop.cipherStage >= 1 ? 'Kode pintu 18 digit' : 'Jawaban sandi'}<input value={cipherAnswer} onChange={event => setCipherAnswer(event.target.value)} disabled={locked} autoComplete="off" /></label>
               <button className="coop-primary" disabled={locked || !cipherAnswer.trim()}>Kirim jawaban</button>
             </form>}
           </> : <p className="coop-waiting" role="status">Menunggu sandi berikutnya atau petunjuk dari tim kursi.</p>}

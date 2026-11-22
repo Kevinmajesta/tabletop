@@ -125,3 +125,165 @@
 .token-image-all{display:flex;align-items:center;gap:6px;font-size:11px;color:#c9c2b3}
 .token-image-all input{accent-color:#dfbb80}
 .token-image-reset{min-height:30px;padding:3px 10px;font-size:11px;border:1px solid #ffffff26;border-radius:8px;background:transparent;color:#c9c2b3}
+/* Jarak tempuh token (mis. maze), kanan bawah peta. */
+.walk-meter{min-width:170px;max-width:260px;display:grid;gap:4px;padding:8px 10px;border:1px solid #ffffff22;border-radius:6px;background:#151c1ddd;color:#e8e2d4;font-size:12px;box-shadow:0 6px 18px #0006}
+.walk-meter strong{display:flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.03em;color:#cfa95f}
+.walk-meter div{display:flex;justify-content:space-between;gap:12px}
+.walk-meter div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.walk-meter div b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.walk-meter .walk-done b{color:#ff9b88}
+.walk-meter button{display:flex;align-items:center;justify-content:center;gap:5px;margin-top:2px;padding:4px 8px;border:1px solid #ffffff2a;border-radius:4px;background:transparent;color:#e8e2d4;font-size:11px;cursor:pointer}
+.walk-meter button:hover:not(:disabled){border-color:#cfa95f;color:#f6e2a8}
+.walk-meter button:disabled{opacity:.45;cursor:default}
+*:has(> .corner-stack) > .canvas-help{max-width:calc(100% - 300px)}
+/* ---------- Lantai Jebakan (Minesweeper di peta) ---------- */
+.minefield-layer{position:absolute;inset:0;z-index:0;pointer-events:none}
+.minefield-layer.picking{z-index:6;pointer-events:auto;cursor:crosshair}
+.mf-area{position:absolute;border:3px dashed #ffd27a;border-radius:3px;box-shadow:0 0 0 2px #0009,inset 0 0 0 2px #0009}
+.mf-area.draft{border-color:#f0c66e;background:repeating-linear-gradient(45deg,#f0c66e14 0 8px,transparent 8px 16px)}
+.mf-cell{position:absolute;display:grid;place-items:center;box-sizing:border-box;font:700 clamp(9px,1.4vw,18px)/1 Georgia,serif}
+.mf-unknown{background:#0a120826;box-shadow:inset 0 0 0 1px #ffffff2e}
+.minefield-layer.picking .mf-unknown:hover{background:#f0c66e33}
+.mf-open{background:#fff4cf61;box-shadow:inset 0 0 0 1px #fff4cf80}
+.mf-open b{color:#fff;text-shadow:0 0 3px #000,0 1px 2px #000}
+.mf-n1 b{color:#8fc8ff}.mf-n2 b{color:#9be08a}.mf-n3 b{color:#ff8f7a}.mf-n4 b{color:#c9a0ff}.mf-n5 b{color:#ffb35c}.mf-n6 b{color:#6fe0d8}.mf-n7 b,.mf-n8 b{color:#ffffff}
+.mf-crater{background:radial-gradient(circle,#0b0806 0 30%,#3a1d0ecc 55%,#1b171255 75%);font-size:clamp(9px,1.2vw,16px)}
+.mf-flag{font-size:clamp(9px,1.2vw,16px);filter:drop-shadow(0 1px 1px #000)}
+.mf-mine{opacity:.55;font-size:clamp(8px,1vw,14px);filter:drop-shadow(0 0 2px #f33)}
+.mf-gate{position:absolute;display:grid;place-items:end center;box-sizing:border-box;border:2px solid;border-radius:3px;pointer-events:none}
+.mf-gate small{font:700 clamp(5px,.55vw,8px)/1.4 system-ui,sans-serif;letter-spacing:.06em;padding:0 2px;border-radius:2px;color:#111}
+.mf-entry{border-color:#7fe0a0}.mf-entry small{background:#7fe0a0}
+.mf-exit{border-color:#7fc4ff}.mf-exit small{background:#7fc4ff}
+.mf-corner{position:absolute;border:2px solid #f0c66e;background:#f0c66e44;animation:mf-pulse 1s ease-in-out infinite alternate}
+@keyframes mf-pulse{to{background:#f0c66e11}}
+.mf-burst{position:absolute;aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none;display:grid;place-items:center}
+.mf-burst i{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,#fff6c8 0 12%,#ffb347 30%,#ff5a1f 52%,#ff5a1f00 72%);animation:mf-boom .9s ease-out forwards}
+.mf-burst-poison i{background:radial-gradient(circle,#f2ffd8 0 12%,#9be05a 30%,#3f8f2a 52%,#3f8f2a00 72%)}
+.mf-burst-thunder i{background:radial-gradient(circle,#ffffff 0 12%,#bfe0ff 30%,#5a8fff 52%,#5a8fff00 72%)}
+.mf-burst-chain i{background:radial-gradient(circle,#fff 0 12%,#e0a0ff 30%,#9a4fff 52%,#9a4fff00 72%)}
+.mf-burst span{position:relative;font-size:clamp(12px,2vw,26px);animation:mf-pop .9s ease-out forwards}
+@keyframes mf-boom{0%{transform:scale(.2);opacity:1}70%{opacity:.9}100%{transform:scale(1.5);opacity:0}}
+@keyframes mf-pop{0%{transform:scale(.4)}30%{transform:scale(1.4)}100%{transform:scale(1);opacity:0}}
+@media(prefers-reduced-motion:reduce){.mf-burst i,.mf-burst span,.mf-corner{animation-duration:.01s}}
+.minefield-panel{width:250px;display:grid;gap:8px;padding:10px 12px;border:1px solid #ffffff22;border-radius:6px;background:#151c1df0;color:#e8e2d4;font-size:12px;box-shadow:0 8px 22px #0007}
+.minefield-panel.closed{width:auto}
+.minefield-panel header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.minefield-panel .mf-title{border:0;background:none;padding:0;color:#f0c66e;font:700 13px/1.2 Georgia,serif;cursor:pointer}
+.minefield-panel .mf-poles{font-variant-numeric:tabular-nums}
+.minefield-panel .mf-row{display:flex;flex-wrap:wrap;gap:6px}
+.minefield-panel .mf-row button{flex:1 1 auto;padding:6px 8px;border:1px solid #ffffff2a;border-radius:4px;background:#ffffff0a;color:#e8e2d4;font-size:12px;cursor:pointer}
+.minefield-panel .mf-row button:hover:not(:disabled){border-color:#f0c66e}
+.minefield-panel .mf-row button[aria-pressed=true]{background:#f0c66e;border-color:#f0c66e;color:#1a140c}
+.minefield-panel .mf-row button:disabled{opacity:.45;cursor:default}
+.minefield-panel .mf-arm{background:#3f6b3a!important;border-color:#7fe0a0!important}
+.minefield-panel .mf-remove{flex:0 0 auto!important;color:#ffb7aa!important}
+.minefield-panel .mf-dm{display:grid;gap:8px}
+.minefield-panel .mf-status{margin:0;color:#cfc4ad}
+.minefield-panel label{display:grid;gap:4px}
+.minefield-panel fieldset{margin:0;padding:6px 8px;border:1px solid #ffffff1f;border-radius:4px;display:grid;gap:3px}
+.minefield-panel legend{padding:0 4px;color:#cfc4ad}
+.minefield-panel .board-checkbox{display:flex;align-items:center;gap:6px}
+.minefield-panel input[type=number]{width:70px}
+.minefield-panel .mf-hint{margin:0;color:#b5c0ba;font-size:11px;line-height:1.4}
+.corner-stack{position:absolute;right:12px;bottom:10px;z-index:5;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-height:calc(100% - 140px);overflow:auto}
+.mf-bloom{width:92%;height:92%;filter:drop-shadow(0 1px 1.5px #000a)}
+.mf-cell .mf-dmnum{position:absolute;right:6%;bottom:2%;font:700 clamp(7px,.8vw,11px)/1 system-ui,sans-serif;color:#fff;background:#000b;border-radius:3px;padding:1px 3px;text-shadow:none}
+.minefield-panel .mf-legend{display:grid;grid-template-columns:repeat(4,1fr);gap:4px 6px}
+.minefield-panel .mf-legend span{display:flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums}
+.minefield-panel .mf-legend .mf-bloom{width:18px;height:18px}
+.mf-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.mf-hover{position:absolute;background:#f0c66e40;box-shadow:inset 0 0 0 2px #f0c66e;pointer-events:none}
+/* ---------- Dua meja (GM): meja utama di atas, meja bawah menampilkan scene kedua ---------- */
+.split-launch{display:flex;align-items:center;gap:7px;min-height:40px;padding:8px 12px;background:#171d1b;color:#f3e5cb;border:1px solid #dfbb8045;border-radius:8px;cursor:pointer;flex:none}
+.split-launch:hover{border-color:#b99459}
+.stage.dual .map-viewport{bottom:50%}
+.stage.dual .canvas-help{display:none}
+.stage.dual .corner-stack{bottom:calc(50% + 10px);max-height:calc(50% - 150px)}
+.dual-board{position:absolute;left:0;right:0;bottom:0;height:50%;z-index:6;display:flex;flex-direction:column;border-top:3px solid #dfbb80;background:#0b0f0f}
+.dual-board header{display:flex;align-items:center;gap:10px;padding:5px 10px;background:#141c1d;border-bottom:1px solid #dfbb8033;color:#e8e2d4;font-size:12px}
+.dual-board header strong{color:#f0c66e;font:700 13px/1.2 Georgia,serif}
+.dual-board header select{max-width:220px;padding:4px 6px;border:1px solid #ffffff2a;border-radius:4px;background:#0f1515;color:#e8e2d4}
+.dual-board header button{display:flex;align-items:center;gap:4px;padding:4px 9px;border:1px solid #ffffff2a;border-radius:4px;background:transparent;color:#e8e2d4;cursor:pointer}
+.dual-board header button:hover{border-color:#f0c66e}
+.dual-board header span{color:#8f9a95;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dual-board header .dual-close{margin-left:auto;padding:4px 6px}
+.dual-board iframe{flex:1;width:100%;border:0;background:#0b0f0f}
+/* Jendela yang disematkan sebagai meja bawah: hanya peta, tanpa menu sendiri. */
+.app-shell.embedded .session-toolbar,.app-shell.embedded .tabletop-rail,.app-shell.embedded .side-panel,.app-shell.embedded .sidebar-toggle,.app-shell.embedded .sidebar-close,.app-shell.embedded .canvas-help,.app-shell.embedded .scene-pages-toggle,.app-shell.embedded .dice-animation{display:none!important}
+/* Lantai Jebakan: pratinjau jalur seretan (baru dihitung saat dilepas). */
+.mf-path{position:absolute;pointer-events:none;border-radius:3px}
+.mf-path-unknown{background:#ff9a2e33;box-shadow:inset 0 0 0 2px #ff9a2ecc}
+.mf-path-safe{background:#7fe0a026;box-shadow:inset 0 0 0 2px #7fe0a0aa}
+.mf-path.last{box-shadow:inset 0 0 0 3px #fff3c4,0 0 10px #fff3c488}
+/* ---------- Altar Rune (Sudoku 6x6 di peta) ---------- */
+.altar-layer{position:absolute;inset:0;z-index:0;pointer-events:none}
+.altar-layer.picking{z-index:6;pointer-events:auto;cursor:crosshair}
+.altar-frame{position:absolute;box-sizing:border-box;border:3px solid #c9a2ffcc;border-radius:4px;box-shadow:0 0 0 2px #0009,0 0 18px #b892ff55,inset 0 0 0 2px #0008}
+.altar-frame.draft{border-style:dashed;background:repeating-linear-gradient(45deg,#b892ff14 0 8px,transparent 8px 16px)}
+.altar-frame.solved{border-color:#ffe08a;box-shadow:0 0 0 2px #0009,0 0 34px #ffe08acc;animation:altar-glow 2s ease-in-out infinite alternate}
+.altar-frame.wrong{animation:altar-shake .5s ease-in-out 2}
+.altar-block-h,.altar-block-v{position:absolute;background:#c9a2ffaa;box-shadow:0 0 0 1px #0007}
+.altar-block-h{left:0;right:0;height:3px;transform:translateY(-50%)}
+.altar-block-v{top:0;bottom:0;width:3px;transform:translateX(-50%)}
+@keyframes altar-glow{to{box-shadow:0 0 0 2px #0009,0 0 60px #ffe08a}}
+@keyframes altar-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.altar-cell{position:absolute;box-sizing:border-box;display:grid;place-items:center;box-shadow:inset 0 0 0 1px #ffffff2e;font-size:clamp(10px,1.6vw,24px);line-height:1}
+.altar-cell span{filter:drop-shadow(0 2px 2px #000c)}
+.altar-cell.given{background:radial-gradient(circle,#2a2433e6 0 55%,#1a1622e6 100%);box-shadow:inset 0 0 0 2px #8f86a3,inset 0 0 12px #000}
+.altar-cell.given span{filter:grayscale(.35) drop-shadow(0 1px 0 #000) drop-shadow(0 0 4px #c9a2ff88)}
+.altar-cell.placed{background:radial-gradient(circle,color-mix(in srgb,var(--rune) 35%,transparent) 0 45%,transparent 75%);box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--rune) 80%,transparent)}
+.altar-cell.conflict{background:#e0313a55;box-shadow:inset 0 0 0 3px #ff5a5f;animation:altar-conflict 1s ease-in-out infinite alternate}
+@keyframes altar-conflict{to{background:#e0313a22}}
+.altar-cell.here{outline:3px solid #fff3c4;outline-offset:-5px}
+.altar-cell em{position:absolute;opacity:.6;font-style:normal;font-size:.72em;filter:grayscale(.15) drop-shadow(0 1px 1px #000)}
+.altar-ghost{position:absolute;border:3px dashed #c9a2ff;background:#b892ff22;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.altar-frame.solved,.altar-frame.wrong,.altar-cell.conflict{animation:none}}
+.altar-panel{width:260px;display:grid;gap:8px;padding:10px 12px;border:1px solid #c9a2ff44;border-radius:6px;background:#151c1df0;color:#e8e2d4;font-size:12px;box-shadow:0 8px 22px #0007}
+.altar-panel.closed{width:auto}
+.altar-panel header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.altar-panel .altar-title{border:0;background:none;padding:0;color:#d9c2ff;font:700 13px/1.2 Georgia,serif;cursor:pointer}
+.altar-status{font-variant-numeric:tabular-nums;color:#cfc4ad}
+.altar-status.ok,.altar-note.ok{color:#ffe08a}
+.altar-status.bad,.altar-note.bad{color:#ffb7aa}
+.altar-note{margin:0}
+.altar-hint{margin:0;color:#b5c0ba;font-size:11px;line-height:1.4}
+.altar-runes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.altar-runes button{display:grid;justify-items:center;gap:2px;padding:6px 4px;border:1px solid color-mix(in srgb,var(--rune) 55%,transparent);border-radius:6px;background:color-mix(in srgb,var(--rune) 10%,transparent);color:#f4ead8;cursor:pointer}
+.altar-runes button span{font-size:18px;line-height:1}
+.altar-runes button small{font-size:10px}
+.altar-runes button[aria-pressed=true]{background:color-mix(in srgb,var(--rune) 40%,transparent);border-color:var(--rune)}
+.altar-runes button:disabled{opacity:.35;cursor:not-allowed}
+.altar-panel .altar-remove,.altar-row button{padding:5px 8px;border:1px solid #ffffff2a;border-radius:4px;background:transparent;color:#e8e2d4;font-size:12px;cursor:pointer}
+.altar-row{display:flex;flex-wrap:wrap;gap:6px}
+.altar-row button{flex:1 1 auto}
+.altar-row button[aria-pressed=true]{background:#c9a2ff;color:#1a1424;border-color:#c9a2ff}
+.altar-row select{flex:1 1 100%;padding:5px;border:1px solid #ffffff2a;border-radius:4px;background:#101615;color:#e8e2d4}
+.altar-dm{display:grid;gap:8px}
+.altar-dm fieldset{margin:0;padding:6px 8px;border:1px solid #ffffff1f;border-radius:4px;display:grid;gap:4px}
+.altar-dm legend{padding:0 4px;color:#cfc4ad}
+.altar-dm fieldset label{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.altar-dm fieldset select{max-width:130px;padding:3px;border:1px solid #ffffff2a;border-radius:4px;background:#101615;color:#e8e2d4}
+.altar-arm{background:#4a3a6b!important;border-color:#c9a2ff!important}
+.altar-delete{flex:0 0 auto!important;color:#ffb7aa!important}
+.altar-dm .board-checkbox{display:flex;align-items:center;gap:6px}
+/* Altar: angka 1–9 bergaya serif (pengganti simbol). */
+.altar-cell .rune-num{font:700 clamp(12px,1.9vw,30px)/1 Georgia,"Times New Roman",serif;letter-spacing:0}
+.altar-cell.given .rune-num{color:#e8e2f4;text-shadow:0 1px 0 #000,0 0 6px #c9a2ff66}
+.altar-cell.placed{--rune:#e8c46a}
+.altar-cell.placed .rune-num{color:#ffd98a;text-shadow:0 0 8px #e8c46a99,0 1px 1px #000}
+.altar-cell .rune-num.answer{position:absolute;color:#cdbcf2;opacity:.5;font-size:clamp(10px,1.5vw,22px);font-weight:400;text-shadow:0 1px 1px #000}
+.altar-cell.conflict .rune-num{color:#ffd0d0}
+.altar-runes button .rune-num{font:700 20px/1 Georgia,serif;color:#f4ead8}
+.altar-runes button{--rune:#e8c46a}
+.altar-runes button[aria-pressed=true] .rune-num{color:#1a1424}
+.altar-runes button[aria-pressed=true]{background:#e8c46a!important;border-color:#e8c46a!important}
+.altar-carry .rune-num{display:inline-grid;place-items:center;min-width:18px;height:18px;margin:0 2px;border:1px solid #e8c46a88;border-radius:4px;font:700 11px/1 Georgia,serif;color:#ffd98a}
+.altar-corner{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border:2px solid #fff3c4;border-radius:50%;background:#c9a2ff;box-shadow:0 0 8px #c9a2ff;pointer-events:none}
+.altar-grid-tip{display:grid;gap:5px;padding:7px 8px;border:1px dashed #e8c46a66;border-radius:5px;background:#e8c46a0d}
+.altar-grid-tip button{padding:5px 8px;border:1px solid #e8c46a88;border-radius:4px;background:transparent;color:#ffd98a;font-size:12px;cursor:pointer}
+.workspace .chat-topline{align-items:center}
+.chat-topline-right{display:flex;align-items:center;gap:8px}
+.chat-clear{display:inline-flex;align-items:center;gap:4px;background:transparent;border:1px solid #6b3d3d;color:#e5a8a0;border-radius:4px;padding:3px 7px;font-size:10px;font-weight:700;letter-spacing:.4px}
+.chat-clear:hover{background:#4a2626;color:#ffd0c8}
+.token-size-control>button.token-visibility{display:inline-flex;align-items:center;gap:6px;margin-left:6px;color:#bfe9c9}
+.token-size-control>button.token-visibility[aria-pressed=true]{color:#ffd27a;border-color:#c79a3e}

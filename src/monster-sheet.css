@@ -116,3 +116,18 @@
 .monster-quick .bestiary-open { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin-top: 8px; border: 1px solid #dfbb8070; border-radius: 10px; background: #dfbb801a; color: #f4ead8; font-weight: 700; cursor: pointer; }
 .monster-quick .bestiary-open:hover { background: #dfbb8033; }
 .monster-quick .bestiary-open small { font-weight: 400; color: #a6afad; }
+/* Kontrol HP token monster (GM). */
+.ms-hp-edit { display: grid; gap: 7px; padding: 10px; border: 1px solid #dfbb8040; border-radius: 10px; background: #dfbb800c; }
+.ms-hp-bar { height: 8px; border-radius: 4px; background: #ffffff14; overflow: hidden; }
+.ms-hp-bar i { display: block; height: 100%; background: #6fbf73; transition: width .2s; }
+.ms-hp-bar i[data-low] { background: #e0614f; }
+.ms-hp-row { display: flex; align-items: center; gap: 6px; color: #e8e2d4; }
+.ms-hp-row svg { color: #e0614f; flex: none; }
+.ms-hp-row > span { color: #a6afad; }
+.ms-hp-row input { width: 64px; min-width: 0; padding: 5px 6px; border: 1px solid #ffffff2a; border-radius: 6px; background: #101615; color: #f4ead8; font-variant-numeric: tabular-nums; }
+.ms-hp-row input[aria-label="Jumlah damage atau pemulihan"] { flex: 1; width: auto; }
+.ms-hp-row button { display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 8px; border: 1px solid #ffffff2a; border-radius: 6px; background: transparent; color: #e8e2d4; cursor: pointer; }
+.ms-hp-row button:hover:not(:disabled) { border-color: #dfbb80; }
+.ms-hp-row button:disabled { opacity: .45; cursor: default; }
+.ms-hp-row .ms-hp-damage { border-color: #e0614f88; color: #ffb7aa; }
+.ms-hp-row .ms-hp-heal { border-color: #6fbf7388; color: #b8f0bb; }
