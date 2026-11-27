@@ -31,7 +31,10 @@ import {
   type Scene,
   type Point,
   type Mark,
+  canReachDoor,
+  lampRadius,
 } from "../server/tabletop";
+import { LampRange, LampHandles } from "./Lamps";
 import { monsters, type Monster } from "../server/monsters";
 import "./monster-sheet.css";
 const Bestiary = lazy(() => import("./Bestiary"));
@@ -233,6 +236,28 @@ export default function BoardTools({
   // Goresan pensil yang sedang digambar (persen peta) dan warnanya.
   const [stroke, setStroke] = useState<Point[] | null>(null);
   const [penColor, setPenColor] = useState(penColors[0]);
+  // Cahaya: jangkauan cahaya baru, dan posisi sementara cahaya yang sedang diseret.
+  const [lampRange, setLampRange] = useState(20);
+  const [lampDrag, setLampDrag] = useState<{ id: string; a: Point } | null>(null);
+  const lamps = useMemo(() => scene.marks.filter((m) => m.kind === "light").map((m) => (lampDrag?.id === m.id ? { ...m, a: lampDrag.a, radius: lampRadius(m, scene.grid) } : m)), [scene.marks, scene.grid, lampDrag]);
+  const selectedLamp = dm && !previewTokenId ? lamps.find((m) => m.id === selectedMarkId) : undefined;
+  const cellPx = width / scene.grid.columns;
+  const lampPx = (m: Mark) => Math.max(1, (lampRadius(m, { ...scene.grid, width, height }) / scene.grid.distance) * cellPx);
+  // Delete menghapus lampu terpilih saja (bukan token yang kebetulan masih terpilih), Esc melepas pilihan.
+  const selectedLampId = selectedLamp?.id;
+  useEffect(() => {
+    if (!selectedLampId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable]")) return;
+      if (event.key !== "Delete" && event.key !== "Backspace" && event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key !== "Escape") action({ type: "mark:remove", id: selectedLampId });
+      setSelectedMarkId(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selectedLampId, scene.id, connected]);
   const [pings, setPings] = useState<Ping[]>([]);
   const [pointers, setPointers] = useState<Record<string, Pointer>>({});
   const [error, setError] = useState("");
@@ -438,6 +463,8 @@ export default function BoardTools({
     const a = { x: (mark.a.x / 100) * width, y: (mark.a.y / 100) * height },
       b = { x: (mark.b.x / 100) * width, y: (mark.b.y / 100) * height };
     if (mark.kind === "wall" && (!dm || previewTokenId)) return null;
+    // Cahaya hanya punya pegangan untuk DM (LampHandles); di sini hanya lingkaran saat sedang dibuat.
+    if (mark.kind === "light" && key !== "draft") return null;
     const radius = Math.hypot(b.x - a.x, b.y - a.y);
     const properties = {
       stroke:
@@ -523,12 +550,52 @@ export default function BoardTools({
       );
     }
     if (mark.kind === "door" || mark.kind === "window") {
-      if (!dm || previewTokenId) return null;
+      if (previewTokenId) return null;
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const isDoor = mark.kind === "door";
-      const strokeColor = isDoor
-        ? mark.open ? "#9fdca6" : "#f1b767"
-        : mark.open ? "#a5e8ff" : "#72c7ea";
+      // Data asli (persen peta) untuk status kunci dan jarak; mark di sini sudah dalam piksel.
+      const real = scene.marks.find((m) => m.id === key);
+      const locked = !!real?.locked;
+      const strokeColor = locked && !mark.open
+        ? "#ff8a7a"
+        : isDoor
+          ? mark.open ? "#9fdca6" : "#f1b767"
+          : mark.open ? "#a5e8ff" : "#72c7ea";
+      // Ikon pintu/jendela: pemain hanya melihatnya bila tokennya cukup dekat (maks. 2 kotak).
+      const reachable = !!real && (dm || canReachDoor(scene, real, playerId));
+      const icon = reachable && (
+        <g
+          className="board-portal-toggle"
+          transform={`translate(${mid.x}, ${mid.y})`}
+          style={{ cursor: "pointer", pointerEvents: "all" }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            action({ type: "door:toggle", id: key });
+          }}
+        >
+          <title>{`${isDoor ? "Pintu" : "Jendela"} ${mark.open ? "terbuka" : "tertutup"}${locked ? " · terkunci" : ""} · klik untuk ${mark.open ? "menutup" : "membuka"}`}</title>
+          <circle r={12} fill="#171d1bee" stroke={strokeColor} strokeWidth={2} />
+          {isDoor ? (
+            mark.open ? (
+              <path d="M-5 -7 H3 V7 H-5 Z M3 -7 L7 -5 V9 L3 7" fill="none" stroke={strokeColor} strokeWidth={1.6} strokeLinejoin="round" />
+            ) : (
+              <><rect x={-5} y={-7} width={10} height={14} rx={1} fill="none" stroke={strokeColor} strokeWidth={1.6} /><circle cx={2.5} cy={0.5} r={1.1} fill={strokeColor} /></>
+            )
+          ) : mark.open ? (
+            <path d="M-6 -6 H6 V6 H-6 Z M-6 -6 L-2 -3 V9 L-6 6" fill="none" stroke={strokeColor} strokeWidth={1.5} strokeLinejoin="round" />
+          ) : (
+            <path d="M-6 -6 H6 V6 H-6 Z M0 -6 V6 M-6 0 H6" fill="none" stroke={strokeColor} strokeWidth={1.5} />
+          )}
+          {locked && (
+            <g transform="translate(8 -8)">
+              <circle r={5.5} fill="#2a1414" stroke="#ff8a7a" strokeWidth={1.2} />
+              <path d="M-2.2 -0.5 V-2 A2.2 2.2 0 0 1 2.2 -2 V-0.5 M-3 -0.5 H3 V3 H-3 Z" fill="none" stroke="#ff8a7a" strokeWidth={1} />
+            </g>
+          )}
+        </g>
+      );
+      if (!dm) return icon ? <g key={key} className={`board-portal board-portal-${mark.kind}`}>{icon}</g> : null;
       return (
         <g key={key} className={`board-portal board-portal-${mark.kind} ${mark.open ? "open" : "closed"}`}>
           <line
@@ -543,21 +610,7 @@ export default function BoardTools({
             pointerEvents={tool === "select" ? "visiblePainted" : "none"}
             onPointerDown={key !== "draft" && tool === "select" ? (e) => selectMark(e, key) : undefined}
           />
-          {key !== "draft" && dm && (
-            <g
-              transform={`translate(${mid.x}, ${mid.y})`}
-              style={{ cursor: "pointer", pointerEvents: "all" }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                action({ type: "door:toggle", id: key });
-              }}
-            >
-              <circle r={11} fill="#171d1b" stroke={strokeColor} strokeWidth={2} />
-              <text textAnchor="middle" dy="3.5" fontSize="10" fill={strokeColor} fontWeight="bold" style={{ userSelect: "none" }}>
-                {isDoor ? (mark.open ? "○" : "●") : (mark.open ? "◫" : "▥")}
-              </text>
-            </g>
-          )}
+          {icon}
         </g>
       );
     }
@@ -581,7 +634,6 @@ export default function BoardTools({
     if (!((previewTokenId || !dm) && (scene.fog || scene.vision))) return null;
     const ftPx = width / scene.grid.columns / scene.grid.distance;
     const segs = wallSegments(scene.marks, width, height);
-    const euclid = { ...scene.grid, diagonal: "euclidean" as const };
     const shape = (center: { x: number; y: number }, rangeFt: number, cone?: { dir: number; angle: number }) => {
       const c = { x: (center.x / 100) * width, y: (center.y / 100) * height }, r = Math.max(1, rangeFt * ftPx);
       if (!cone) return { cx: c.x, cy: c.y, r, layers: [{ d: polygonPath(sightPolygon(c, r, segs)), opacity: 1 }] };
@@ -601,9 +653,11 @@ export default function BoardTools({
       v: lightingVersion.current,
       sights: scene.vision ? sources.map((t) => shape(t, t.visionRange ?? 60)) : null,
       lights: scene.vision && !scene.daylight ? [
-        ...scene.marks.filter((m) => m.kind === "light").map((m) => shape(m.a, distance(m.a, m.b, euclid))),
         ...scene.tokens.filter((t) => t.lightRange && !t.hidden).map((t) => shape(t, t.lightRange!, coneOf(t))),
       ] : null,
+      // Lampu peta: terlihat dari jauh selama ada garis pandang dari token (atau untuk semua bila vision mati).
+      lamps: scene.marks.filter((m) => m.kind === "light" && !m.off).map((m) => shape(m.a, lampRadius(m, { ...scene.grid, width, height }))),
+      los: scene.vision ? sources.map((t) => polygonPath(sightPolygon({ x: (t.x / 100) * width, y: (t.y / 100) * height }, Math.hypot(width, height), segs))) : null,
       fog: scene.fog ? {
         lights: sources.filter((t) => t.lightRange).map((t) => shape(t, t.lightRange!, coneOf(t))),
         reveals: scene.marks.filter((m) => m.kind === "reveal").map((m) => ({ x: (Math.min(m.a.x, m.b.x) / 100) * width, y: (Math.min(m.a.y, m.b.y) / 100) * height, w: (Math.abs(m.a.x - m.b.x) / 100) * width, h: (Math.abs(m.a.y - m.b.y) / 100) * height })),
@@ -845,12 +899,15 @@ export default function BoardTools({
                       : tool === "ping"
                         ? "Klik peta untuk ping. DM: Shift + klik memusatkan kamera party."
                         : tool === "select"
-                          ? "Geser token mengikuti grid. Alt untuk bebas."
+                          ? (scene.gridHidden ? "Grid mati: token bergerak bebas. Alt untuk ikut grid." : "Geser token mengikuti grid. Alt untuk bebas.")
                           : tool === "draw"
                             ? "Seret untuk menggambar bebas. Gambar tetap di peta sampai dihapus (pilih lalu Delete, atau tombol di bawah)."
+                          : tool === "light"
+                            ? "Klik peta untuk menempel cahaya, atau seret untuk mengatur jangkauannya. Dengan alat Token: klik ikon cahaya untuk mengatur, seret untuk memindahkan."
                           : "Seret peta untuk membuat bentuk."}
                   </p>
                 </div>
+                {tool === "light" && dm && <div className="lamp-fields"><LampRange value={lampRange} unit={scene.grid.unit} onChange={setLampRange} /></div>}
                 {tool === "draw" && (
                   <div className="board-pen">
                     <div className="board-pen-colors" role="radiogroup" aria-label="Warna pensil">
@@ -901,6 +958,15 @@ export default function BoardTools({
                               onClick={() => action({ type: "door:toggle", id: m.id })}
                             >
                               {m.open ? "Tutup" : "Buka"}
+                            </button>
+                          )}
+                          {dm && (m.kind === "door" || m.kind === "window") && (
+                            <button
+                              disabled={!connected}
+                              title="Pintu/jendela terkunci tidak bisa dibuka pemain"
+                              onClick={() => action({ type: "door:lock", id: m.id })}
+                            >
+                              {m.locked ? "Buka kunci" : "Kunci"}
                             </button>
                           )}
                           <button
@@ -1344,7 +1410,11 @@ export default function BoardTools({
         }
         // Template shapes are previews only: gone on release. Walls, doors, lights, text, fog still persist.
         const temporary = ["circle", "cone", "rect", "line"].includes(tool);
-        if (tool !== "select" && tool !== "ping" && !temporary)
+        if (tool === "light") {
+          // Klik = jangkauan bawaan; seret = jangkauan sesuai seretan.
+          const dragged = distance(draft.a, b, { ...scene.grid, width, height, diagonal: "euclidean" });
+          action({ type: "mark:add", kind: "light", a: draft.a, b: draft.a, text: "", radius: dragged > scene.grid.distance / 2 ? Math.max(1, Math.min(500, Math.round(dragged))) : lampRange });
+        } else if (tool !== "select" && tool !== "ping" && !temporary)
           action({ type: "mark:add", kind: tool, a: draft.a, b, text });
         setDraft(null);
       }}
@@ -1358,6 +1428,25 @@ export default function BoardTools({
       {scene.marks
         .filter((m) => m.kind !== "reveal")
         .map((m) => shape(m, m.id))}
+      {dm && !previewTokenId && tool === "select" && (
+        <LampHandles
+          lamps={lamps}
+          selectedId={selectedMarkId}
+          width={width}
+          height={height}
+          cell={cellPx}
+          radiusPx={lampPx}
+          toPoint={(e) => {
+            const rect = svg.current?.getBoundingClientRect();
+            if (!rect?.width || !rect.height) return null;
+            const clamp = (v: number) => Math.max(0, Math.min(100, v));
+            return { x: clamp(((e.clientX - rect.left) / rect.width) * 100), y: clamp(((e.clientY - rect.top) / rect.height) * 100) };
+          }}
+          onSelect={(id) => setSelectedMarkId((cur) => (cur === id ? null : id))}
+          onMove={(id, a) => setLampDrag(a ? { id, a } : null)}
+          onDrop={(id, a) => { action({ type: "light:update", id, a }); setTimeout(() => setLampDrag(null), 250); }}
+        />
+      )}
       {stroke && shape({ kind: "draw", a: stroke[0], b: stroke[stroke.length - 1], points: stroke, text: penColor }, "draft")}
       {draft &&
         tool !== "ruler" &&
@@ -1412,12 +1501,21 @@ export default function BoardTools({
               {lighting.fog.reveals.map((r, i) => <rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill="#fff" />)}
               {lighting.fog.lights.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`f${i}`)})`} fillOpacity={l.opacity} />))}
             </mask>}
+            {lighting.lamps.map((s, i) => grad(id(`p${i}`), s, "#000"))}
+            {lighting.los && <mask id={id("los")} {...box}><rect width={width} height={height} fill="#000" />{lighting.los.map((d, i) => <path key={i} d={d} fill="#fff" />)}</mask>}
+            {/* Tepi bayangan dinding dibuat lembut: area terlihat di-blur sedikit (sekitar 1/5 kotak). */}
+            <filter id={id("soft")} filterUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
+              <feGaussianBlur stdDeviation={Math.max(2, (width / scene.grid.columns) * 0.2)} />
+            </filter>
             <mask id={id("dark")} {...box}>
               <rect width={width} height={height} fill="#fff" />
+              <g filter={`url(#${id("soft")})`}>
               <g mask={lighting.fog ? `url(#${id("fog")})` : undefined}>
                 <g mask={lighting.lights ? `url(#${id("lit")})` : undefined}>
                   {lighting.sights ? lighting.sights.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`s${i}`)})`} fillOpacity={l.opacity} />)) : <rect width={width} height={height} fill="#000" />}
                 </g>
+              </g>
+              {!!lighting.lamps.length && <g mask={lighting.los ? `url(#${id("los")})` : undefined}>{lighting.lamps.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`p${i}`)})`} />))}</g>}
               </g>
             </mask>
           </defs>
@@ -1505,6 +1603,18 @@ export default function BoardTools({
   return (
     <>
       {panel}
+      {canvas?.parentElement && selectedLamp && createPortal(
+        <div className="lamp-quick" role="dialog" aria-label="Pengaturan cahaya" onPointerDown={(e) => e.stopPropagation()}>
+          <header>
+            <strong>Cahaya</strong>
+            <LampRange value={Math.round(lampRadius(selectedLamp, scene.grid))} unit={scene.grid.unit} onChange={(radius) => action({ type: "light:update", id: selectedLamp.id, radius })} />
+            <button type="button" disabled={!connected} aria-pressed={!selectedLamp.off} onClick={() => action({ type: "light:update", id: selectedLamp.id, off: !selectedLamp.off })}>{selectedLamp.off ? "Nyalakan" : "Matikan"}</button>
+            <button type="button" className="danger" disabled={!connected} onClick={() => { action({ type: "mark:remove", id: selectedLamp.id }); setSelectedMarkId(null); }}>Hapus</button>
+            <button type="button" aria-label="Tutup" onClick={() => setSelectedMarkId(null)}>✕</button>
+          </header>
+        </div>,
+        canvas.parentElement,
+      )}
       {canvas && createPortal(overlay, canvas)}
     </>
   );

@@ -270,9 +270,34 @@ export type Character = {
   deathSuccess: number;
   deathFailure: number;
   conditions: string[];
+  // Efek yang sedang menyala dari sheet (mis. rage, reckless).
+  active?: string[];
+  // Item sihir & modifier kustom (senjata +1, Ring of Protection, ...).
+  items?: MagicItem[];
+  // Heroic Inspiration (PHB 2024): bisa dipakai untuk melempar ulang satu roll.
+  heroicInspiration?: boolean;
+  // Tas: barang tambahan yang diberikan DM/dibeli (potion, barang biasa, kustom).
+  bag?: BagItem[];
   // Senjata yang sedang dipegang/dipakai. Tidak ada = semua senjata dianggap dipakai (karakter lama).
   equipped?: string[];
 };
+export type BagItem = { id: string; name: string; count: number; ref?: string; desc?: string; heal?: string };
+export type MagicItem = {
+  id: string;
+  name: string;
+  active: boolean;
+  attune?: boolean;
+  weapon?: string; // kosong = semua serangan senjata
+  attack?: number;
+  damage?: number;
+  ac?: number;
+  save?: number;
+  check?: number;
+  initiative?: number;
+  spellAttack?: number;
+  spellDC?: number;
+};
+export const ITEM_BONUSES = ["attack", "damage", "ac", "save", "check", "initiative", "spellAttack", "spellDC"] as const;
 export type Sheet = {
   name: string;
   className: string;
@@ -1076,7 +1101,8 @@ export function buildGroups(build: BuildInput): ChoiceGroup[] {
         "subclass.savant",
         `${school[0].toUpperCase()}${school.slice(1)} Savant: dua spell bonus level 1–2`,
         2,
-        options.filter((o) => !build.spells.includes(o.id)),
+        // Pilihan Savant yang sudah diambil tetap sah walau spell itu juga dimasukkan ke spellbook (validasi memberi tahu dobelnya).
+        options.filter((o) => !build.spells.includes(o.id) || build.choices["subclass.savant"]?.includes(o.id)),
         "spell",
       );
       if (level >= 5)
@@ -1088,7 +1114,7 @@ export function buildGroups(build: BuildInput): ChoiceGroup[] {
             .filter(
               (s) =>
                 s.level === 3 &&
-                !build.spells.includes(s.index) &&
+                (!build.spells.includes(s.index) || !!build.choices["subclass.savant.5"]?.includes(s.index)) &&
                 s.classes?.some((c) => c.index === "wizard") &&
                 (s as Entry & { school?: Ref }).school?.index === school,
             )
@@ -1648,6 +1674,24 @@ export function finalScores(build: BuildInput) {
   }
   return result;
 }
+// Skill tetap yang didapat otomatis (trait species PHB/MotM, subclass seperti Warrior of Mercy).
+// Dipakai builder untuk menandai opsi "sudah dimiliki" dan validasi untuk menolak skill ganda.
+// speciesOnly: hanya dari species (dipakai validasi skill ganda; skill subclass datang belakangan dan boleh tumpang tindih).
+export function fixedSkillsFor(build: BuildInput, speciesOnly = false): string[] {
+  const catalog = catalogFor(build);
+  const race = catalog.races.find((r) => r.index === build.race);
+  const traitIds = [
+    ...(race?.traits || []),
+    ...(catalog.subraces.find((s) => s.index === build.subrace)?.racial_traits || []),
+  ].map((t) => t.index);
+  const skills = catalog.traits
+    .filter((t) => traitIds.includes(t.index))
+    .flatMap((t) => t.proficiencies || [])
+    .filter((p) => p.index.startsWith("skill-"))
+    .map((p) => p.index.slice(6));
+  if (!speciesOnly && build.subclassId === "warrior-of-mercy" && levelFor(build) >= 3) skills.push("insight", "medicine");
+  return [...new Set(skills)];
+}
 export type BuildIssue = {
   message: string;
   section: "identity" | "ability" | "proficiency" | "equipment" | "spell";
@@ -1945,16 +1989,14 @@ export function validateBuild(input: unknown): {
   selectedSkills.push(
     ...(choices["human.skilled"] || []).filter((id) => !id.startsWith("tool:")),
   );
-  const traitIds = [
-    ...(race?.traits || []),
-    ...(catalog.subraces.find((s) => s.index === build.subrace)
-      ?.racial_traits || []),
-  ].map((t) => t.index);
-  const fixedSkills = catalog.traits
-    .filter((t) => traitIds.includes(t.index))
-    .flatMap((t) => t.proficiencies || [])
-    .filter((p) => p.index.startsWith("skill-"))
-    .map((p) => p.index.slice(6));
+  const savantPicks = [...(choices["subclass.savant"] || []), ...(choices["subclass.savant.5"] || [])];
+  const savantDupes = savantPicks.filter((id) => build.spells.includes(id));
+  if (savantDupes.length) {
+    const message = `${savantDupes.map((id) => catalog.spells.find((s) => s.index === id)?.name || id).join(", ")} sudah didapat gratis dari Savant. Ganti dengan spell lain di spellbook.`;
+    errors.push(message);
+    issues.push({ message, section: "spell" });
+  }
+  const fixedSkills = fixedSkillsFor(build, true);
   if (
     new Set([...selectedSkills, ...fixedSkills]).size !==
     selectedSkills.length + fixedSkills.length

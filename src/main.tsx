@@ -31,6 +31,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Skull,
   Eye,
   EyeOff,
   Upload,
@@ -845,7 +846,7 @@ function App() {
     try {
       const form = new FormData();
       form.append("image", file);
-      if (tokenName) form.append("name", tokenName);
+      if (tokenName !== null) form.append("name", tokenName.trim());
       if (extra?.characterId) form.append("characterId", extra.characterId);
       // place=false: hanya simpan ke Gudang Token tanpa menaruhnya di peta.
       if (extra?.place === false) form.append("place", "0");
@@ -954,7 +955,8 @@ function App() {
       offset: number,
     ) => {
       const pixel = Math.max(0, Math.min(length, pointer - start));
-      if (event.altKey) return (pixel / length) * 100;
+      // Grid tampil: snap ke tengah kotak (Alt = bebas). Grid dimatikan DM: bebas (Alt = snap).
+      if (event.altKey === gridVisible) return (pixel / length) * 100;
       const cellStart = Math.floor((pixel - offset) / cell) * cell + offset;
       const left = Math.max(0, cellStart),
         right = Math.min(length, cellStart + cell);
@@ -1194,7 +1196,7 @@ function App() {
   arrowMoveRef.current = (dx: number, dy: number) => {
     if (!room || !activeScene || mapTool !== "select" || dragging.current) return false;
     const ids = group.length > 1 ? group : selected ? [selected] : [];
-    const movers = room.tokens.filter((t) => ids.includes(t.id) && (isDM || (t.ownerId === identity?.playerId && !t.minigame)));
+    const movers = room.tokens.filter((t) => ids.includes(t.id) && (isDM || ((t.ownerId === identity?.playerId || t.movable) && !t.minigame)));
     if (!movers.length) return false;
     const stepX = 100 / columns, stepY = (canvasWidth / columns / canvasHeight) * 100;
     const clamp = (v: number, prop: boolean) => Math.round(Math.max(prop ? PROP_MIN : 0, Math.min(prop ? PROP_MAX : 100, v)) * 10000) / 10000;
@@ -1623,7 +1625,9 @@ function App() {
                       const inGroup = group.length > 1 && group.includes(token.id);
                       if (!inGroup) setGroup([]);
                       setSelected(token.id);
-                      if (mine && (!token.minigame || e.shiftKey || inGroup)) {
+                      // Token bersama: pemain mana pun boleh menyeretnya.
+                      const movable = mine || (!!token.movable && !token.minigame);
+                      if (movable && (!token.minigame || e.shiftKey || inGroup)) {
                         dragging.current = token.id;
                         tokenDragStart.current = { x: e.clientX, y: e.clientY };
                         groupDrag.current = inGroup ? {
@@ -1689,9 +1693,9 @@ function App() {
                     {isDM && token.ac !== undefined && <b className="token-ac" title={`AC ${token.ac}`} style={{ transform: `scale(${badgeScaleFor(token.size)})` }}>{token.ac}</b>}
                     {token.dead && <svg className="token-dead-mark" viewBox="0 0 100 100" role="img" aria-label={`${token.name}: Dead`}><path d="M 18 18 L 82 82 M 82 18 L 18 82" /></svg>}
                     {!!token.conditions?.length && <div className="token-conditions" aria-label={`Kondisi ${token.name}: ${token.conditions.join(', ')}`}>{token.conditions.map((condition) => <b key={condition} title={conditionDescriptions[condition] || condition}>{condition[0]}</b>) }</div>}
-                    {!token.prop && <span style={{ transform: `translateX(-50%) scale(${labelScaleFor(token.size)})` }}>
+                    {!token.prop && (token.name || token.hidden) && <span style={{ transform: `translateX(-50%) scale(${labelScaleFor(token.size)})` }}>
                       {token.name}
-                      {token.hidden ? " · DM saja" : ""}
+                      {token.hidden ? (token.name ? " · DM saja" : "DM saja") : ""}
                     </span>}
                   </button>
                 ))}
@@ -1744,7 +1748,7 @@ function App() {
           </div>
           {!!combatants.length && <section ref={combatOrderRef} className={`combat-order ${combatOrderOpen ? '' : 'collapsed'} ${combatOrderPos ? 'moved' : ''}`} style={combatOrderPos ? { left: combatOrderPos.x, top: combatOrderPos.y } : undefined} aria-label={`Urutan combat ronde ${activeScene?.combat.round}`}>
             <button className="combat-order-handle" aria-expanded={combatOrderOpen} title="Seret untuk memindahkan, klik untuk menciutkan" onPointerDown={startCombatDrag} onPointerMove={moveCombatDrag} onPointerUp={endCombatDrag} onPointerCancel={endCombatDrag} onDoubleClick={() => { setCombatOrderPos(null); try { localStorage.removeItem("meja-combat-order-pos"); } catch { /* abaikan */ } }} onClick={() => { if (combatDragged.current) { combatDragged.current = false; return; } setCombatOrderOpen((open) => !open); }}><em className="combat-round-label"><GripVertical size={12} aria-hidden="true" />RONDE <b key={activeScene?.combat.round} className="combat-round-number">{activeScene?.combat.round}</b></em> <span>{combatOrderOpen ? '−' : '+'}</span></button>
-            {combatOrderOpen && <><ol className="combat-turn-track" style={{ ["--count" as string]: combatants.length, ["--turn" as string]: Math.max(combatTurn, 0) }}>{combatants.map((token, index) => <li key={token.id} className={index === combatTurn ? 'current' : ''}>{index + 1}. {token.name}</li>)}</ol>{nextCombatant && <small>Berikutnya: {nextCombatant.name}</small>}</>}
+            {combatOrderOpen && <><ol className="combat-turn-track" style={{ ["--count" as string]: combatants.length, ["--turn" as string]: Math.max(combatTurn, 0) }}>{combatants.map((token, index) => <li key={token.id} className={index === combatTurn ? 'current' : ''}>{index + 1}. {token.name || "Tanpa nama"}</li>)}</ol>{nextCombatant && <small>Berikutnya: {nextCombatant.name || "Tanpa nama"}</small>}</>}
           </section>}
           {activeScene && (
             <Suspense fallback={null}>
@@ -1959,80 +1963,114 @@ function App() {
             </div>
           )}
           {canEditSelected && selectedToken && (
-            <div className="token-size-control">
-              <button type="button" className="token-size-close" aria-label="Tutup" title="Tutup (Esc)" onClick={() => { setSelected(null); setGroup([]); }}><X size={14} /></button>
-              {group.length > 1 && <p className="token-group-note"><b>{group.length} token dipilih.</b> Seret salah satunya untuk memindahkan semua. Delete menghapus semuanya, Esc melepas pilihan.</p>}
-              {isDM && !selectedToken.prop && <button disabled={!connected} aria-pressed={!!selectedToken.dead} onClick={() => {
-                socketRef.current?.timeout(5000).emit('tabletop:action', { type: 'token:update', sceneId: activeScene?.id, id: selectedToken.id, dead: !selectedToken.dead }, (timeout: Error | null, result?: { error?: string }) => {
-                  if (timeout || result?.error) setError(result?.error || 'Status Dead gagal diperbarui.');
-                });
-              }}>{selectedToken.dead ? 'Batalkan Dead' : 'Dead'}</button>}
-              {isDM && (() => {
-                // Sembunyikan/munculkan token untuk pemain. Pilihan grup ikut semua.
-                const ids = group.length > 1 ? group : [selectedToken.id];
-                const hide = !selectedToken.hidden;
-                return <button className="token-visibility" disabled={!connected} aria-pressed={!!selectedToken.hidden} title={hide ? "Sembunyikan dari pemain" : "Munculkan ke pemain"} onClick={() => {
+            <div className="token-quick" role="dialog" aria-label={`Pengaturan ${selectedToken.name || "token"}`}>
+              {(() => {
+                const send = (patch: Record<string, unknown>, failMsg: string, ids = [selectedToken.id]) => {
                   for (const id of ids)
-                    socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:update", sceneId: activeScene?.id, id, hidden: hide }, (timeout: Error | null, result?: { error?: string }) => {
-                      if (timeout || result?.error) setError(result?.error || "Status tampil token gagal diperbarui.");
+                    socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:update", sceneId: activeScene?.id, id, ...patch }, (timeout: Error | null, result?: { error?: string }) => {
+                      if (timeout || result?.error) setError(result?.error || failMsg);
                     });
-                }}>{selectedToken.hidden ? <><EyeOff size={14} /> Tersembunyi · Munculkan</> : <><Eye size={14} /> Terlihat · Sembunyikan</>}</button>;
-              })()}
-              {!selectedToken.minigame && !selectedToken.prop && selectedToken.image && !(room?.library || []).some((item) => item.image === selectedToken.image && item.ownerId === selectedToken.ownerId) && (
-                <button className="lib-save" disabled={!connected} title="Simpan token ini ke Gudang supaya bisa dipakai lagi di peta lain" onClick={() => libraryCall("library:save", selectedToken.id, "Token gagal disimpan ke gudang.")}>
-                  <Package size={14} /> Simpan ke Gudang
-                </button>
-              )}
-              {!selectedToken.minigame && group.length < 2 && (
-                <div className="token-image-control">
-                  <label className={`token-image-pick${!connected || uploading ? " disabled" : ""}`} title="Unggah gambar baru untuk token ini">
-                    <ImageIcon size={14} /> Ganti gambar…
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      disabled={!connected || uploading}
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        event.currentTarget.value = "";
-                        if (file) void upload("token", file, { name: selectedToken.name.replace(/\s+\d+$/, ""), replaceToken: selectedToken.id, applyAll: isDM && !!selectedToken.monster && imageForAll });
-                      }}
-                    />
-                  </label>
-                  {isDM && selectedToken.monster && (
-                    <>
-                      <label className="token-image-all">
-                        <input type="checkbox" checked={imageForAll} onChange={(e) => setImageForAll(e.target.checked)} />
-                        Semua {selectedToken.name.replace(/\s+\d+$/, "")} (juga yang ditaruh nanti)
-                      </label>
-                      <button type="button" className="token-image-reset" disabled={!connected} onClick={() => socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:image-reset", sceneId: activeScene?.id, id: selectedToken.id, all: imageForAll }, (timeout: Error | null, result?: { error?: string }) => { if (timeout || result?.error) setError(result?.error || "Gambar gagal dikembalikan."); })}>
-                        Gambar bawaan
-                      </button>
-                    </>
+                };
+                const single = group.length < 2;
+                const named = !selectedToken.minigame && !selectedToken.prop && single;
+                const baseName = selectedToken.name.replace(/\s+\d+$/, "");
+                const maxSize = selectedToken.prop ? 80 : 6;
+                const savable = !selectedToken.minigame && !selectedToken.prop && selectedToken.image && !(room?.library || []).some((item) => item.image === selectedToken.image && item.ownerId === selectedToken.ownerId);
+                return <>
+                  <div className="tq-head">
+                    {named ? (
+                      <input
+                        className="tq-name"
+                        aria-label="Nama token"
+                        title="Nama token (kosongkan untuk tanpa nama). Enter menyimpan."
+                        key={selectedToken.id + "|" + selectedToken.name}
+                        defaultValue={selectedToken.name}
+                        maxLength={32}
+                        placeholder="Tanpa nama"
+                        disabled={!connected}
+                        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = selectedToken.name; e.currentTarget.blur(); } }}
+                        onBlur={(e) => {
+                          const name = e.currentTarget.value.trim();
+                          if (name !== selectedToken.name) send({ name }, "Nama token gagal diubah.");
+                        }}
+                      />
+                    ) : (
+                      <strong className="tq-title">{single ? selectedToken.name || "Tanpa nama" : `${group.length} token dipilih`}</strong>
+                    )}
+                    <label className="tq-size" title="Ukuran token dalam kotak grid">
+                      <input
+                        id="token-size"
+                        aria-label="Ukuran token dalam kotak grid"
+                        type="number"
+                        min="0.25"
+                        max={maxSize}
+                        step="0.25"
+                        value={selectedToken.size ?? 1}
+                        disabled={!connected}
+                        onChange={(event) => {
+                          const size = event.currentTarget.valueAsNumber;
+                          if (Number.isFinite(size) && size >= 0.25 && size <= maxSize) socketRef.current?.emit("token:resize", { id: selectedToken.id, size });
+                        }}
+                      />
+                      kotak
+                    </label>
+                    <button type="button" className="tq-close" aria-label="Tutup" title="Tutup (Esc)" onClick={() => { setSelected(null); setGroup([]); }}><X size={14} /></button>
+                  </div>
+                  {group.length > 1 && <p className="tq-note">Seret salah satu untuk memindahkan semua · Delete menghapus · Esc melepas</p>}
+                  {(isDM || savable) && (
+                    <div className="tq-chips">
+                      {isDM && !selectedToken.prop && (
+                        <button type="button" className="tq-chip danger" disabled={!connected} aria-pressed={!!selectedToken.dead} title={selectedToken.dead ? "Batalkan status Dead" : "Tandai Dead"} onClick={() => send({ dead: !selectedToken.dead }, "Status Dead gagal diperbarui.")}>
+                          <Skull size={13} /> Dead
+                        </button>
+                      )}
+                      {isDM && (
+                        <button type="button" className="tq-chip warn" disabled={!connected} aria-pressed={!!selectedToken.hidden} title={selectedToken.hidden ? "Tersembunyi dari pemain. Klik untuk memunculkan." : "Terlihat pemain. Klik untuk menyembunyikan."} onClick={() => send({ hidden: !selectedToken.hidden }, "Status tampil token gagal diperbarui.", group.length > 1 ? group : [selectedToken.id])}>
+                          {selectedToken.hidden ? <EyeOff size={13} /> : <Eye size={13} />} {selectedToken.hidden ? "Tersembunyi" : "Terlihat"}
+                        </button>
+                      )}
+                      {isDM && !selectedToken.minigame && single && (
+                        <button type="button" className="tq-chip" disabled={!connected} aria-pressed={!!selectedToken.movable} title="Semua pemain bisa menggeser token ini (mis. peti, kereta, NPC tawanan)" onClick={() => send({ movable: !selectedToken.movable }, "Pengaturan token gagal disimpan.")}>
+                          <Hand size={13} /> Digeser semua
+                        </button>
+                      )}
+                      {savable && (
+                        <button type="button" className="tq-chip" disabled={!connected} title="Simpan token ini ke Gudang supaya bisa dipakai lagi di peta lain" onClick={() => libraryCall("library:save", selectedToken.id, "Token gagal disimpan ke gudang.")}>
+                          <Package size={13} /> Simpan ke Gudang
+                        </button>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
-              <label htmlFor="token-size">Ukuran {selectedToken.name}</label>
-              <div>
-                <input
-                  id="token-size"
-                  aria-label="Ukuran token dalam kotak grid"
-                  type="number"
-                  min="0.25"
-                  max={selectedToken.prop ? 80 : 6}
-                  step="0.25"
-                  value={selectedToken.size ?? 1}
-                  disabled={!connected}
-                  onChange={(event) => {
-                    const size = event.currentTarget.valueAsNumber;
-                    if (Number.isFinite(size) && size >= 0.25 && size <= (selectedToken.prop ? 80 : 6))
-                      socketRef.current?.emit("token:resize", {
-                        id: selectedToken.id,
-                        size,
-                      });
-                  }}
-                />
-                <span>kotak</span>
-              </div>
+                  {!selectedToken.minigame && single && (
+                    <div className="tq-image">
+                      <label className={`tq-chip tq-pick${!connected || uploading ? " disabled" : ""}`} title="Unggah gambar baru untuk token ini">
+                        <ImageIcon size={13} /> Ganti gambar
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          disabled={!connected || uploading}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            if (file) void upload("token", file, { name: baseName, replaceToken: selectedToken.id, applyAll: isDM && !!selectedToken.monster && imageForAll });
+                          }}
+                        />
+                      </label>
+                      {isDM && selectedToken.monster && (
+                        <>
+                          <label className="tq-check" title={`Ganti/kembalikan gambar semua ${baseName}, termasuk yang ditaruh nanti`}>
+                            <input type="checkbox" checked={imageForAll} onChange={(e) => setImageForAll(e.target.checked)} />
+                            Semua {baseName}
+                          </label>
+                          <button type="button" className="tq-chip" disabled={!connected} title="Kembalikan gambar bawaan monster" onClick={() => socketRef.current?.timeout(5000).emit("tabletop:action", { type: "token:image-reset", sceneId: activeScene?.id, id: selectedToken.id, all: imageForAll }, (timeout: Error | null, result?: { error?: string }) => { if (timeout || result?.error) setError(result?.error || "Gambar gagal dikembalikan."); })}>
+                            <RotateCcw size={13} /> Bawaan
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </>;
+              })()}
             </div>
           )}
           {libraryOpen && identity && (

@@ -115,3 +115,12 @@
 .sb-group h4 { color: #fbf1d8; }
 .sb-group h4 span { color: #b5a689; }
 .sb-tags em { border-color: #9fb7ffaa; color: #dbe4ff; background: #9fb7ff1a; }
+/* Cast spell */
+.sb-cast{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+.sb-cast button,.sb-slot-pick select{display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 10px;border:1px solid #ffffff26;border-radius:7px;background:#ffffff08;color:#d8d4ca;font-size:12px;cursor:pointer}
+.sb-cast .sb-cast-btn{border-color:#9b7bd4;background:#9b7bd42a;color:#e2d4ff;font-weight:700}
+.sb-cast button:disabled{opacity:.45;cursor:not-allowed}
+.sb-slot-pick{display:inline-flex;align-items:center;gap:6px;color:#b9b2a2;font-size:12px}
+.sb-slot-pick select{background:#0f1414;color:#f3e5cb}
+.sb-innate-row{padding:6px 0;border-bottom:1px solid #ffffff10}
+.sb-innate-row p{margin:0}

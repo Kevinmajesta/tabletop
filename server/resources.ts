@@ -9,7 +9,10 @@ export function resources(build: BuildInput, sheet: Sheet): Resource[] {
   if (build.classId === 'bard') add('bardic-inspiration','Bardic Inspiration',Math.max(1,sheet.modifiers.cha),level >= 5);
   if (build.classId === 'cleric' && level >= 2) add('channel-divinity','Channel Divinity',level >= 18 ? 4 : level >= 6 ? 3 : 2,false,1);
   if (build.classId === 'druid' && level >= 2) add('wild-shape','Wild Shape',level >= 17 ? 4 : level >= 6 ? 3 : 2,false,1);
+  if (build.classId === 'sorcerer') add('innate-sorcery','Innate Sorcery',2);
   if (build.classId === 'sorcerer' && level >= 2) add('sorcery-points','Sorcery Points',level);
+  if (build.classId === 'wizard') add('arcane-recovery','Arcane Recovery',1);
+  if (build.classId === 'warlock' && level >= 2) add('magical-cunning','Magical Cunning',1);
   if (build.classId === 'monk' && level >= 2) add('focus-points','Focus Points',level,true);
   if (build.classId === 'paladin') { add('lay-on-hands','Lay on Hands',level * 5); if(level >= 3) add('channel-divinity','Channel Divinity',level >= 11 ? 3 : 2,false,1); }
   if (build.subclassId === 'celestial-patron' && level >= 3) add('healing-light','Healing Light d6',level+1);

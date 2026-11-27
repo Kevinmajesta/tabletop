@@ -5,6 +5,10 @@ import { randomBytes, randomUUID, randomInt } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { persistence } from "./persistence.js";
 import { resources } from "./resources.js";
+import { toggleEffect, rollEffects, consumeEffects, MAX_ATTUNED, attunedCount } from "./effects.js";
+import { castSpell, spellRoll, spellMech } from "./spell-cast.js";
+import { bagItemFrom } from "./compendium.js";
+import { ITEM_BONUSES, type MagicItem } from "./characters.js";
 import { DicePool } from "./dice-pool.js";
 import { applyInitiative } from "./initiative.js";
 import { adjustHealth, updatePrepared } from "./character-actions.js";
@@ -23,6 +27,8 @@ import {
   offTableAllowed,
   addWalk,
   walkAllowed,
+  canReachDoor,
+  lampRadius,
   seesToken,
   PROP_MAX,
   type Scene,
@@ -527,6 +533,8 @@ function flushResize(room: Room) {
   );
 }
 const dicePool = new DicePool(2);
+// Roll terakhir dari sheet per karakter, untuk lempar ulang dengan Heroic Inspiration.
+const lastSheetRolls = new Map<string, Record<string, unknown>>();
 let activeSimulations = 0;
 const pendingCallers = new Set<string>();
 const jobs: { run: () => Promise<void> }[] = [];
@@ -832,6 +840,116 @@ io.on("connection", (socket) => {
           return;
         }
         character!.revision++;
+      } else if (p.type === "cast") {
+        const result = castSpell(character!, String(p.spell ?? ""), Number(p.slot) || 0, p.ritual === true);
+        if ("error" in result) {
+          respond({ error: result.error });
+          return;
+        }
+        room.messages.push({ id: randomUUID(), name: character!.sheet.name, text: result.note, time: Date.now(), kind: "system" });
+        room.messages = room.messages.slice(-100);
+        character!.revision++;
+      } else if (p.type === "bag") {
+        // Tas karakter: tambah (compendium/katalog/kustom), ubah jumlah, hapus, atau beri ke karakter lain.
+        const bag = [...(character!.bag || [])];
+        const op = String(p.op);
+        const at = bag.findIndex((i) => i.id === p.itemId);
+        if (op === "add") {
+          const item = bagItemFrom((p.item || {}) as Record<string, unknown>, randomUUID());
+          if (!item) { respond({ error: "Isi nama barang." }); return; }
+          const same = bag.find((i) => i.name === item.name && i.heal === item.heal && i.desc === item.desc);
+          if (same) same.count = Math.min(99, same.count + item.count);
+          else {
+            if (bag.length >= 60) { respond({ error: "Tas penuh (maksimal 60 jenis barang)." }); return; }
+            bag.push(item);
+          }
+          room.messages.push({ id: randomUUID(), name: character!.sheet.name, text: `🎒 Mendapat ${item.count}× ${item.name}.`, time: Date.now(), kind: "system" });
+          room.messages = room.messages.slice(-100);
+        } else if (op === "count" || op === "remove") {
+          if (at < 0) { respond({ error: "Barang tidak ada." }); return; }
+          const count = op === "remove" ? 0 : Math.max(0, Math.min(99, Math.trunc(Number(p.count))));
+          if (count) bag[at] = { ...bag[at], count };
+          else bag.splice(at, 1);
+        } else if (op === "give") {
+          const target = room.characters.find((c) => c.id === p.to);
+          if (at < 0 || !target || target.id === character!.id) { respond({ error: "Pilih barang dan karakter tujuan." }); return; }
+          const count = Math.max(1, Math.min(bag[at].count, Math.trunc(Number(p.count) || 1)));
+          const moved = { ...bag[at], id: randomUUID(), count };
+          const targetBag = [...(target.bag || [])];
+          const same = targetBag.find((i) => i.name === moved.name && i.heal === moved.heal && i.desc === moved.desc);
+          if (same) same.count = Math.min(99, same.count + count);
+          else targetBag.push(moved);
+          target.bag = targetBag;
+          target.revision++;
+          if (bag[at].count - count > 0) bag[at] = { ...bag[at], count: bag[at].count - count };
+          else bag.splice(at, 1);
+          room.messages.push({ id: randomUUID(), name: character!.sheet.name, text: `🎒 Memberi ${count}× ${moved.name} ke ${target.sheet.name}.`, time: Date.now(), kind: "system" });
+          room.messages = room.messages.slice(-100);
+        } else {
+          respond({ error: "Aksi tas tidak dikenal." });
+          return;
+        }
+        character!.bag = bag;
+        if (!bag.length) delete character!.bag;
+        character!.revision++;
+      } else if (p.type === "inspiration") {
+        // Heroic Inspiration: pemilik atau DM menandai punya/tidak.
+        character!.heroicInspiration = p.on === true;
+        if (!character!.heroicInspiration) delete character!.heroicInspiration;
+        room.messages.push({ id: randomUUID(), name: character!.sheet.name, text: p.on === true ? "✨ Mendapat Heroic Inspiration." : "Heroic Inspiration dilepas.", time: Date.now(), kind: "system" });
+        room.messages = room.messages.slice(-100);
+        character!.revision++;
+      } else if (p.type === "item") {
+        // Item sihir & modifier: tambah/ubah, nyala/mati, hapus. Attunement maksimal 3 item aktif.
+        const items = [...(character!.items || [])];
+        const op = String(p.op);
+        const id = typeof p.itemId === "string" ? p.itemId : "";
+        const at = items.findIndex((i) => i.id === id);
+        if (op === "remove") {
+          if (at < 0) { respond({ error: "Item tidak ada." }); return; }
+          items.splice(at, 1);
+        } else if (op === "toggle") {
+          if (at < 0) { respond({ error: "Item tidak ada." }); return; }
+          items[at] = { ...items[at], active: !items[at].active };
+        } else if (op === "save") {
+          const src = (p.item || {}) as Record<string, unknown>;
+          const name = clean(src.name, 60);
+          if (!name) { respond({ error: "Isi nama item." }); return; }
+          const item: MagicItem = { id: at >= 0 ? id : randomUUID(), name, active: at >= 0 ? items[at].active : true };
+          if (src.attune === true) item.attune = true;
+          if (typeof src.weapon === "string" && character!.sheet.attacks.some((a) => a.id === src.weapon)) item.weapon = src.weapon;
+          for (const k of ITEM_BONUSES) {
+            const v = Number(src[k]);
+            if (Number.isInteger(v) && v !== 0) item[k] = Math.max(-10, Math.min(10, v));
+          }
+          if (at >= 0) items[at] = item;
+          else {
+            if (items.length >= 30) { respond({ error: "Maksimal 30 item." }); return; }
+            items.push(item);
+          }
+        } else {
+          respond({ error: "Aksi item tidak dikenal." });
+          return;
+        }
+        if (attunedCount(items) > MAX_ATTUNED) {
+          respond({ error: `Attunement maksimal ${MAX_ATTUNED} item. Matikan item attuned lain dulu.` });
+          return;
+        }
+        character!.items = items;
+        if (!items.length) delete character!.items;
+        character!.revision++;
+      } else if (p.type === "effect") {
+        // Saklar efek (Rage, Reckless Attack): dicatat di chat supaya semua tahu.
+        const result = toggleEffect(character!, String(p.effect), p.on === true, (sides) => randomInt(1, sides + 1));
+        if ("error" in result) {
+          respond({ error: result.error });
+          return;
+        }
+        if (result.note) {
+          room.messages.push({ id: randomUUID(), name: character!.sheet.name, text: result.note, time: Date.now(), kind: "system" });
+          room.messages = room.messages.slice(-100);
+        }
+        character!.revision++;
       } else if (p.type === "rest") {
         if (p.revision !== character!.revision) {
           respond({ error: "Sheet berubah. Coba lagi." });
@@ -971,6 +1089,12 @@ io.on("connection", (socket) => {
           return;
         }
         token.characterId = character!.id;
+      } else if (p.type === "delete") {
+        // Hapus karakter: DM atau pemiliknya (dicek di atas). Token yang tertaut tetap di peta, hanya lepas dari sheet.
+        room.characters = room.characters.filter((c) => c.id !== character!.id);
+        for (const scene of room.scenes || [])
+          for (const token of scene.tokens)
+            if (token.characterId === character!.id) delete token.characterId;
       } else if (p.type === "unlink") {
         const token = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId).tokens.find((t) => t.id === p.tokenId);
         if (
@@ -1046,6 +1170,10 @@ io.on("connection", (socket) => {
           y = number(v.y, 0, 100);
         return x === undefined || y === undefined ? undefined : { x, y };
       };
+      const lampPatch = (src: Record<string, unknown>): Partial<Mark> => ({
+        ...(typeof src.radius === "number" && src.radius >= 1 && src.radius <= 500 ? { radius: src.radius } : {}),
+        ...(typeof src.off === "boolean" ? { off: src.off } : {}),
+      });
       if (p.type === "grid") {
         if (!dm) {
           fail("Hanya DM bisa mengatur grid.");
@@ -1367,6 +1495,17 @@ io.on("connection", (socket) => {
           if (rotation) token.rotation = rotation;
           else delete token.rotation;
         }
+        // Ganti nama token; boleh kosong untuk NPC tanpa nama.
+        if (typeof p.name === "string" && !token.minigame) token.name = clean(p.name, 32);
+        // Token bersama: semua pemain boleh menggesernya (hanya DM yang mengatur).
+        if (typeof p.movable === "boolean") {
+          if (!dm) {
+            fail("Hanya DM yang bisa mengatur token bersama.");
+            return;
+          }
+          if (p.movable) token.movable = true;
+          else delete token.movable;
+        }
         // Cermin kiri-kanan (tombol R).
         if (typeof p.flipped === "boolean" && !token.minigame) {
           if (p.flipped) token.flipped = true;
@@ -1460,7 +1599,22 @@ io.on("connection", (socket) => {
           text: kind === "draw" ? (/^#[0-9a-f]{6}$/i.test(String(p.text)) ? String(p.text) : "#f3d49a") : clean(p.text, 120),
           open: kind === "door" || kind === "window" ? false : undefined,
           ...(points ? { points: points as { x: number; y: number }[] } : {}),
+          ...(kind === "light" ? lampPatch(p) : {}),
         });
+      } else if (p.type === "light:update") {
+        // Cahaya di peta: pindah, nyala/mati, jangkauan (hanya DM).
+        const lamp = dm ? scene.marks.find((m) => m.id === p.id && m.kind === "light") : undefined;
+        if (!lamp) {
+          fail("Cahaya tidak tersedia.");
+          return;
+        }
+        const at = point(p.a);
+        if (at) {
+          lamp.radius ??= lampRadius(lamp, scene.grid);
+          lamp.a = at;
+          lamp.b = at;
+        }
+        Object.assign(lamp, lampPatch(p));
       } else if (p.type === "draw:clear") {
         // Hapus goresan pensil: pemain hanya miliknya sendiri, DM semua.
         scene.marks = scene.marks.filter((m) => m.kind !== "draw" || (!dm && m.ownerId !== socket.data.playerId));
@@ -1500,11 +1654,7 @@ io.on("connection", (socket) => {
           return;
         }
         scene.marks = scene.marks.filter((m) => !STRUCTURAL.has(m.kind));
-      } else if (p.type === "door:toggle") {
-        if (!dm) {
-          fail("Hanya DM bisa membuka pintu atau jendela.");
-          return;
-        }
+      } else if (p.type === "door:toggle" || p.type === "door:lock") {
         const door = scene.marks.find(
           (mark) =>
             mark.id === p.id &&
@@ -1514,7 +1664,28 @@ io.on("connection", (socket) => {
           fail("Pintu atau jendela tidak tersedia.");
           return;
         }
-        door.open = !door.open;
+        const noun = door.kind === "door" ? "Pintu" : "Jendela";
+        if (p.type === "door:lock") {
+          // Kunci hanya diatur DM; pintu terkunci tidak bisa dibuka/ditutup pemain.
+          if (!dm) {
+            fail("Hanya DM bisa mengunci pintu atau jendela.");
+            return;
+          }
+          if (door.locked) delete door.locked;
+          else door.locked = true;
+        } else {
+          if (!dm) {
+            if (door.locked) {
+              fail(`${noun} ini terkunci.`);
+              return;
+            }
+            if (!canReachDoor(scene, door, socket.data.playerId)) {
+              fail(`Terlalu jauh. Dekati ${noun.toLowerCase()} dulu (maks. 2 kotak).`);
+              return;
+            }
+          }
+          door.open = !door.open;
+        }
       } else if (p.type === "mark:remove") {
         const mark = scene.marks.find((m) => m.id === p.id);
         if (!mark || (!dm && mark.ownerId !== socket.data.playerId)) {
@@ -2279,7 +2450,8 @@ io.on("connection", (socket) => {
     const p = payload as Record<string, unknown>;
     const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
     const token = scene.tokens.find((t) => t.id === p.id);
-    if (!token || (!socket.data.isDM && token.ownerId !== socket.data.playerId))
+    // Token bersama (movable): siapa pun boleh menggesernya.
+    if (!token || (!socket.data.isDM && token.ownerId !== socket.data.playerId && !(token.movable && !token.minigame)))
       return;
     if (
       typeof p.x !== "number" ||
@@ -2356,7 +2528,7 @@ io.on("connection", (socket) => {
       if (!move || typeof move !== "object") return;
       const m = move as Record<string, unknown>;
       const token = scene.tokens.find((t) => t.id === m.id);
-      if (!token || seen.has(token.id) || (!socket.data.isDM && token.ownerId !== socket.data.playerId)) return;
+      if (!token || seen.has(token.id) || (!socket.data.isDM && token.ownerId !== socket.data.playerId && !(token.movable && !token.minigame))) return;
       if (typeof m.x !== "number" || typeof m.y !== "number" || !Number.isFinite(m.x) || !Number.isFinite(m.y)) return;
       seen.add(token.id);
       const [lo, hi] = offTableAllowed(token) ? [PROP_MIN, PROP_MAX] : [0, 100];
@@ -2729,8 +2901,29 @@ io.on("connection", (socket) => {
       let conditionNote = "";
       let rollLabel: string | undefined;
       let rollMastery: { name: string; note: string } | undefined;
+      // Dadu damage tambahan dari efek sheet (mis. Sneak Attack 2d6) dan efek sekali pakai yang habis setelah roll.
+      let extraDice: { count: number; sides: number; type: string; name: string; flat?: number }[] = [];
+      let consumeAfter: { characterId: string; ids: string[] } | undefined;
+      let rerollNote = "";
+      let deathFor: string | undefined;
+      let potionFor: { from: string; item: string; target: string } | undefined;
       if (room && expression && typeof expression === "object") {
         const request = expression as Record<string, unknown>;
+        // Heroic Inspiration: lempar ulang roll terakhir karakter ini dari sheet.
+        if (request.reroll === true && typeof request.characterId === "string") {
+          const owner = room.characters?.find((c) => c.id === request.characterId && (socket.data.isDM || c.ownerId === socket.data.playerId));
+          const last = owner && lastSheetRolls.get(owner.id);
+          if (!owner || !owner.heroicInspiration || !last) {
+            if (typeof reply === "function")
+              reply({ error: !owner ? "Karakter tidak tersedia." : !owner.heroicInspiration ? "Tidak punya Heroic Inspiration." : "Belum ada roll untuk dilempar ulang." });
+            return;
+          }
+          Object.assign(request, last, { reroll: false });
+          delete owner.heroicInspiration;
+          owner.revision++;
+          rerollNote = " (lempar ulang · Heroic Inspiration)";
+        } else if (typeof request.characterId === "string" && typeof request.kind === "string" && request.kind !== "potion" && request.kind !== "death")
+          lastSheetRolls.set(request.characterId, { characterId: request.characterId, kind: request.kind, key: request.key, mode: request.mode, critical: request.critical, slot: request.slot });
         if (typeof request.expression === "string") {
           expression = request.expression;
           // DM boleh memberi nama roll (mis. "Goblin 1 · Scimitar") untuk roll monster dari stat block.
@@ -2740,6 +2933,55 @@ io.on("connection", (socket) => {
             request.mode === "advantage" || request.mode === "disadvantage"
               ? request.mode
               : "normal";
+        } else if (request.kind === "potion") {
+          const owner = room.characters?.find((c) => c.id === request.characterId && (socket.data.isDM || c.ownerId === socket.data.playerId));
+          const item = owner?.bag?.find((i) => i.id === request.key && i.count > 0 && i.heal);
+          const target = room.characters?.find((c) => c.id === (request.target || request.characterId));
+          if (!owner || !item || !target) {
+            if (typeof reply === "function") reply({ error: !item ? "Barang ini tidak bisa diminum (tanpa dadu heal) atau sudah habis." : "Karakter tidak tersedia." });
+            return;
+          }
+          expression = item.heal!;
+          characterName = owner.sheet.name;
+          rollLabel = target.id === owner.id ? `Minum ${item.name}` : `${item.name} → ${target.sheet.name}`;
+          potionFor = { from: owner.id, item: item.id, target: target.id };
+        } else if (request.kind === "spell-roll") {
+          const character = room.characters?.find((c) => c.id === request.characterId && (socket.data.isDM || c.ownerId === socket.data.playerId));
+          const id = String(request.key ?? ""), slot = Number(request.slot) || 0;
+          const spell = character && catalogFor(character.build).spells.find((x) => x.index === id);
+          const sr = character && spell ? spellRoll(character, id, Math.max(slot, spell.level ?? 0)) : null;
+          if (!character || !spell || !sr) {
+            if (typeof reply === "function") reply({ error: "Spell ini tidak punya damage/heal untuk dilempar." });
+            return;
+          }
+          const mech = spellMech(id);
+          const attackDamage = !!mech?.attack && sr.kind === "damage";
+          const effects = attackDamage ? rollEffects(character, "damage", `spell:${id}`) : null;
+          const critical = request.critical === true && attackDamage;
+          const terms = sr.dice.map((d) => ({ ...d, count: critical ? d.count * 2 : d.count }));
+          characterName = character.sheet.name;
+          rollLabel = `${spell.name} · ${sr.kind === "heal" ? "heal" : "damage"}${slot > (spell.level ?? 0) ? ` (slot ${slot})` : ""}`;
+          const flat = sr.flat + (effects?.damageFlat || 0);
+          if (!terms.length) {
+            room.messages.push({ id: randomUUID(), name: character.sheet.name, text: `${rollLabel}: ${flat} ${sr.kind === "heal" ? "HP" : "damage"} (tetap).`, time: Date.now(), kind: "roll" });
+            room.messages = room.messages.slice(-100);
+            save();
+            broadcast(room);
+            if (typeof reply === "function") reply({ ok: true });
+            return;
+          }
+          const main = { ...terms[0] };
+          const rest = terms.slice(1);
+          if (main.count > 20) { rest.unshift({ count: main.count - 20, sides: main.sides }); main.count = 20; }
+          extraDice = [
+            ...rest.map((d) => ({ ...d, type: sr.type, name: spell.name })),
+            ...(effects?.dice || []).map((d) => ({ ...d, count: critical ? d.count * 2 : d.count })),
+          ];
+          if (effects?.consumed.length) consumeAfter = { characterId: character.id, ids: effects.consumed };
+          expression = `${main.count}d${main.sides}${flat ? (flat > 0 ? "+" : "") + flat : ""}`;
+          const notes = [...(effects?.notes || []), ...(critical ? ["critical"] : [])];
+          if (notes.length) conditionNote += ` (${notes.join(", ")})`;
+          if (sr.type) conditionNote += ` ${sr.type}`;
         } else {
           const character = room.characters?.find(
             (c) =>
@@ -2782,6 +3024,15 @@ io.on("connection", (socket) => {
                 rollMastery = { name: used.mastery.name, note: used.mastery.note };
             }
           }
+          if (request.kind === "death") {
+            if (character.hp > 0) {
+              if (typeof reply === "function") reply({ error: "Death save hanya saat HP 0." });
+              return;
+            }
+            bonus = 0;
+            deathFor = character.id;
+            rollLabel = "Death Save";
+          }
           if (request.kind === "initiative") bonus = character.sheet.initiative;
           if (request.kind === "initiative") {
             const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
@@ -2819,15 +3070,29 @@ io.on("connection", (socket) => {
               reply({ error: "Roll tidak tersedia." });
             return;
           }
+          // Efek aktif dari sheet (Rage, Reckless Attack, Sneak Attack, Hunter's Mark, ...) dan fitur pasif (Danger Sense).
+          const effects = rollEffects(character, String(request.kind), String(request.key ?? ""));
+          const critical = request.critical === true;
+          extraDice = effects.dice.map((d) => ({ ...d, count: critical ? d.count * 2 : d.count }));
+          if (effects.consumed.length) consumeAfter = { characterId: character.id, ids: effects.consumed };
           if (damage && /^\d+$/.test(damage)) {
+            // Unarmed Strike tanpa dadu: damage tetap + efek.
+            const extras = extraDice.map((d) => {
+              const values = Array.from({ length: d.count }, () => randomInt(1, d.sides + 1));
+              return { ...d, values, sum: values.reduce((a, b) => a + b, 0) + (d.flat || 0) };
+            });
+            const total = Number(damage) + effects.damageFlat + extras.reduce((a, d) => a + d.sum, 0);
+            const parts = [`${damage}`, ...(effects.damageFlat ? [`${effects.damageFlat} (${effects.notes.join(", ")})`] : []), ...extras.map((d) => `${d.name} ${d.count}d${d.sides}${d.flat ? `+${d.flat}` : ""} [${d.values.join(", ")}]`)];
             room.messages.push({
               id: randomUUID(),
               name: character.sheet.name,
-              text: `Unarmed Strike: ${damage} damage tetap (tanpa die).`,
+              text: parts.length > 1 ? `Unarmed Strike: ${parts.join(" + ")} = ${total} damage.` : `Unarmed Strike: ${damage} damage tetap (tanpa die).`,
               time: Date.now(),
               kind: "roll",
             });
             room.messages = room.messages.slice(-100);
+            consumeEffects(character, effects.consumed);
+            if (effects.consumed.length) character.revision++;
             save();
             broadcast(room);
             if (typeof reply === "function") reply({ ok: true });
@@ -2837,25 +3102,48 @@ io.on("connection", (socket) => {
             request.mode === "advantage" || request.mode === "disadvantage"
               ? request.mode
               : "normal";
-          // Poisoned/Blinded/Restrained: disadvantage on attacks and ability checks. Advantage and disadvantage cancel.
-          const penalized =
-            character.conditions?.some((c) =>
-              ["Poisoned", "Blinded", "Restrained"].includes(c),
-            ) &&
-            ["attack", "spell", "ability", "skill"].includes(
-              String(request.kind),
-            );
-          if (penalized && !damage) {
+          // Kondisi (aturan 2024): Poisoned = disadvantage serangan & ability check; Blinded/Prone = disadvantage serangan;
+          // Restrained = disadvantage serangan & save DEX; Stunned/Unconscious = save STR/DEX otomatis gagal.
+          // Advantage dan disadvantage saling batal.
+          const has = (name: string) => !!character.conditions?.includes(name);
+          const kind = String(request.kind), key = String(request.key ?? "");
+          const attackRoll = kind === "attack" || kind === "spell";
+          const reasons = [
+            ...(has("Poisoned") && (attackRoll || kind === "ability" || kind === "skill") ? ["Poisoned"] : []),
+            ...(has("Blinded") && attackRoll ? ["Blinded"] : []),
+            ...(has("Prone") && attackRoll ? ["Prone"] : []),
+            ...(has("Restrained") && (attackRoll || (kind === "save" && key === "dex")) ? ["Restrained"] : []),
+          ];
+          const autoFail = kind === "save" && (key === "str" || key === "dex") && ["Stunned", "Unconscious"].find(has);
+          if (reasons.length && !damage) {
             rollMode = rollMode === "advantage" ? "normal" : "disadvantage";
             conditionNote =
               rollMode === "disadvantage"
-                ? " (disadvantage dari kondisi)"
+                ? ` (disadvantage dari kondisi: ${reasons.join(", ")})`
                 : " (advantage dan disadvantage saling batal)";
           }
-          expression = damage
-            ? request.critical === true
-              ? damage.replace(/^(\d+)d/, (_, n) => `${Number(n) * 2}d`)
-              : damage
+          if (autoFail) conditionNote += ` (${autoFail}: save ${key.toUpperCase()} otomatis gagal)`;
+          const effectNotes = [...effects.notes];
+          if (effects.advantage && !damage) {
+            if (rollMode === "disadvantage") {
+              rollMode = "normal";
+              effectNotes.push("advantage dan disadvantage saling batal");
+            } else rollMode = "advantage";
+          }
+          if (typeof bonus === "number") bonus += effects.toHit + effects.bonus;
+          let damageRoll = damage;
+          if (damage && effects.damageFlat) {
+            const m = damage.match(/^(\d+d\d+)([+-]\d+)?$/);
+            if (m) {
+              const flat = Number(m[2] || 0) + effects.damageFlat;
+              damageRoll = `${m[1]}${flat >= 0 ? "+" : ""}${flat}`;
+            }
+          }
+          if (effectNotes.length) conditionNote += ` (${effectNotes.join(", ")})`;
+          expression = damageRoll
+            ? critical
+              ? damageRoll.replace(/^(\d+)d/, (_, n) => `${Number(n) * 2}d`)
+              : damageRoll
             : `${rollMode === "normal" ? 1 : 2}d20${bonus! >= 0 ? "+" : ""}${bonus}`;
           if (damage) rollMode = "normal";
           characterName = character.sheet.name;
@@ -2959,6 +3247,63 @@ io.on("connection", (socket) => {
           return;
         }
       }
+      // Dadu tambahan dari efek (dilempar biasa, ditambahkan ke total).
+      const extraRolls = extraDice.map((d) => {
+        const values = Array.from({ length: d.count }, () => randomInt(1, d.sides + 1));
+        return { ...d, values };
+      });
+      simulation.total += extraRolls.reduce((sum, d) => sum + d.values.reduce((a, b) => a + b, 0) + (d.flat || 0), 0);
+      if (deathFor) {
+        // Death Save (PHB 2024): 10+ sukses, nat 20 bangun dengan 1 HP, nat 1 = dua gagal; 3 sukses = stabil, 3 gagal = mati.
+        const dying = room.characters?.find((c) => c.id === deathFor);
+        if (dying) {
+          const natural = rollMode === "advantage" ? Math.max(...simulation.values) : rollMode === "disadvantage" ? Math.min(...simulation.values) : simulation.values[0];
+          let result: string;
+          if (natural === 20) {
+            dying.hp = 1;
+            dying.deathSuccess = 0;
+            dying.deathFailure = 0;
+            result = "Nat 20! Sadar kembali dengan 1 HP";
+          } else {
+            if (natural === 1) dying.deathFailure = Math.min(3, dying.deathFailure + 2);
+            else if (simulation.total >= 10) dying.deathSuccess = Math.min(3, dying.deathSuccess + 1);
+            else dying.deathFailure = Math.min(3, dying.deathFailure + 1);
+            result = natural === 1 ? "Nat 1: dua kegagalan" : simulation.total >= 10 ? "Sukses" : "Gagal";
+            if (dying.deathSuccess >= 3) {
+              result += " · 3 sukses: STABIL (tetap 0 HP)";
+              dying.deathSuccess = 0;
+              dying.deathFailure = 0;
+            } else if (dying.deathFailure >= 3) result += " · 3 gagal: MENINGGAL";
+            else result += ` · sukses ${dying.deathSuccess}/3, gagal ${dying.deathFailure}/3`;
+          }
+          conditionNote += ` → ${result}`;
+          dying.revision++;
+          for (const sc of room.scenes || []) for (const t of sc.tokens) if (t.characterId === dying.id) t.hp = dying.hp;
+        }
+      }
+      if (potionFor) {
+        // Potion: kurangi 1 dari tas, pulihkan HP target; bangun dari 0 HP mengakhiri death save dan Unconscious.
+        const owner = room.characters?.find((c) => c.id === potionFor!.from);
+        const target = room.characters?.find((c) => c.id === potionFor!.target);
+        const item = owner?.bag?.find((i) => i.id === potionFor!.item);
+        if (owner && target && item) {
+          item.count--;
+          if (item.count <= 0) owner.bag = owner.bag!.filter((i) => i.id !== item.id);
+          if (!owner.bag?.length) delete owner.bag;
+          const before = target.hp;
+          target.hp = Math.min(target.sheet.hp, target.hp + simulation.total);
+          if (before === 0 && target.hp > 0) {
+            target.deathSuccess = 0;
+            target.deathFailure = 0;
+            target.conditions = (target.conditions || []).filter((c) => c !== "Unconscious");
+          }
+          conditionNote += ` → ${target.sheet.name} HP ${before} → ${target.hp}/${target.sheet.hp}${item.count > 0 ? ` · sisa ${item.count}` : " · habis"}`;
+          owner.revision++;
+          if (target.id !== owner.id) target.revision++;
+          for (const sc of room.scenes || []) for (const t of sc.tokens) if (t.characterId === target.id) { t.hp = target.hp; t.conditions = target.conditions; }
+        }
+      }
+      conditionNote += rerollNote;
       const { frames, ...roll } = simulation;
       const id = randomUUID();
       const name =
@@ -2973,7 +3318,12 @@ io.on("connection", (socket) => {
             0,
           ) % colors.length
         ];
-      const text = `${rollMode === "normal" ? "" : rollMode + ": "}${count}d${sides}${modifier ? (modifier > 0 ? "+" : "") + modifier : ""} → [${roll.values.join(", ")}]${modifier ? ` ${modifier > 0 ? "+" : "−"} ${Math.abs(modifier)}` : ""} = ${roll.total}${conditionNote}`;
+      const extraText = extraRolls.map((d) => ` + ${d.name} ${d.count}d${d.sides}${d.flat ? `+${d.flat}` : ""} [${d.values.join(", ")}]`).join("");
+      const text = `${rollMode === "normal" ? "" : rollMode + ": "}${count}d${sides}${modifier ? (modifier > 0 ? "+" : "") + modifier : ""} → [${roll.values.join(", ")}]${modifier ? ` ${modifier > 0 ? "+" : "−"} ${Math.abs(modifier)}` : ""}${extraText} = ${roll.total}${conditionNote}`;
+      if (consumeAfter) {
+        const owner = room.characters?.find((c) => c.id === consumeAfter!.characterId);
+        if (owner) { consumeEffects(owner, consumeAfter.ids); owner.revision++; }
+      }
       io.to(room.id).emit("dice:animation", {
         id,
         name,
@@ -3315,7 +3665,8 @@ app.post(
       if (req.body.place !== "0")
         scene.tokens.push({
           id: randomUUID(),
-          name: clean(req.body.name, 32) || "Token",
+          // Nama dikosongkan sengaja (NPC tanpa nama): label tidak tampil di peta.
+          name: typeof req.body.name === "string" ? clean(req.body.name, 32) : "Token",
           image: url,
           x: 50,
           y: 50,

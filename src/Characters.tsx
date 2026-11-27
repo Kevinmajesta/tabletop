@@ -39,6 +39,7 @@ import {
   spellLimits,
   standardArray,
   validateBuild,
+  fixedSkillsFor,
   equippedWeapons,
   visibleAttacks,
   masteryGlossary,
@@ -52,6 +53,211 @@ import type { BoardToken } from "../server/tabletop";
 import "./characters.css";
 import "./builder.css";
 import { resources } from "../server/resources";
+import { effectsFor, passivesFor, rollEffects, isOn, itemTotals, attunedCount, MAX_ATTUNED } from "../server/effects";
+import { ITEM_BONUSES, type MagicItem } from "../server/characters";
+import { compendiumItems } from "../server/compendium";
+// Nilai efektif dengan bonus item sihir aktif.
+const effAc = (c: Character) => c.sheet.ac + itemTotals(c).ac;
+const effInit = (c: Character) => c.sheet.initiative + itemTotals(c).initiative;
+const effDC = (c: Character) => (c.sheet.spellDC ?? 0) + itemTotals(c).spellDC;
+const effSpellAtk = (c: Character) => (c.sheet.spellAttack ?? 0) + itemTotals(c).spellAttack;
+const effPassive = (c: Character, skill: string) => 10 + (c.sheet.skills.find((x) => x.id === skill)?.bonus ?? 0) + itemTotals(c).check;
+const ITEM_LABELS: Record<(typeof ITEM_BONUSES)[number], string> = { attack: "Attack", damage: "Damage", ac: "AC", save: "Save", check: "Check", initiative: "Init", spellAttack: "Spell atk", spellDC: "Spell DC" };
+
+// Tas karakter: barang dari compendium (potion), katalog, atau kustom. Potion heal bisa diminum sendiri atau diminumkan
+// ke karakter lain yang tokennya ada di scene; dadu dilempar dan HP target otomatis bertambah.
+function BagPanel({ character, tokens, disabled, request, socket, onError, compact }: { character: Character; tokens: BoardToken[]; disabled: boolean; request: (p: Record<string, unknown>, done?: () => void) => void; socket: Socket | null; onError: (m: string) => void; compact?: boolean }) {
+  const bag = character.bag || [];
+  const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [pick, setPick] = useState<{ ref?: string; name: string; desc?: string; heal?: string } | null>(null);
+  const [count, setCount] = useState(1);
+  const [targets, setTargets] = useState<Record<string, string>>({});
+  // Karakter lain yang tokennya terlihat di scene (untuk minum/beri).
+  const others = [...new Map(tokens.filter((t) => t.characterId && t.characterId !== character.id).map((t) => [t.characterId!, t.name || "Karakter"])).entries()];
+  const drink = (itemId: string) =>
+    socket?.timeout(15000).emit("dice:roll", { characterId: character.id, kind: "potion", key: itemId, target: targets[itemId] || character.id, mode: "normal" }, (err: Error | null, res?: { error?: string }) => { if (err || res?.error) onError(res?.error || "Roll belum terkonfirmasi."); });
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? [...compendiumItems.map((c) => ({ ref: c.ref, name: c.name, desc: `${c.rarity} · ${c.desc}`, heal: c.heal })),
+       ...catalog.equipment.filter((e) => !e.damage && !e.armor_class && !compendiumItems.some((c) => c.name === e.name)).map((e) => ({ ref: e.index, name: e.name, desc: "Barang biasa", heal: undefined }))]
+        .filter((i) => i.name.toLowerCase().includes(q)).slice(0, 8)
+    : compendiumItems.slice(0, 4).map((c) => ({ ref: c.ref, name: c.name, desc: `${c.rarity} · ${c.desc}`, heal: c.heal }));
+  const heals = bag.filter((i) => i.heal);
+  if (compact)
+    return heals.length ? (
+      <section className="qs-section bag-compact">
+        <h3>Potion</h3>
+        {heals.map((i) => (
+          <div className="qs-attack" key={i.id}>
+            <span title={i.desc}>{i.name} ×{i.count}</span>
+            <button disabled={disabled} onClick={() => drink(i.id)} title={`Minum: ${i.heal} HP`}>Minum</button>
+            <span>{i.heal}</span>
+          </div>
+        ))}
+      </section>
+    ) : null;
+  return (
+    <section className="bag-panel">
+      <h3>Tas <small>{bag.reduce((n, i) => n + i.count, 0)} barang</small></h3>
+      {!bag.length && <p className="sheet-empty-note">Kosong. DM bisa menambahkan potion atau barang dari compendium di sini.</p>}
+      <ul className="bag-list">
+        {bag.map((i) => (
+          <li key={i.id}>
+            <div className="bag-name"><strong>{i.name}</strong> <b>×{i.count}</b>{i.heal && <small>{i.heal} HP</small>}{i.desc && <p>{i.desc}</p>}</div>
+            <div className="bag-actions">
+              {i.heal && (
+                <>
+                  <select aria-label="Diminum oleh" value={targets[i.id] || character.id} disabled={disabled} onChange={(e) => setTargets({ ...targets, [i.id]: e.target.value })}>
+                    <option value={character.id}>Diri sendiri</option>
+                    {others.map(([id, name]) => <option key={id} value={id}>Minumkan ke {name}</option>)}
+                  </select>
+                  <button type="button" className="bag-drink" disabled={disabled} onClick={() => drink(i.id)}>🧪 Minum</button>
+                </>
+              )}
+              {others.length > 0 && (
+                <select aria-label="Beri ke" value="" disabled={disabled} onChange={(e) => { if (e.target.value) request({ type: "bag", op: "give", id: character.id, itemId: i.id, to: e.target.value, count: 1 }); }}>
+                  <option value="">Beri 1 ke…</option>
+                  {others.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              )}
+              <button type="button" aria-label="Kurangi" disabled={disabled} onClick={() => request({ type: "bag", op: "count", id: character.id, itemId: i.id, count: i.count - 1 })}>−</button>
+              <button type="button" aria-label="Tambah" disabled={disabled || i.count >= 99} onClick={() => request({ type: "bag", op: "count", id: character.id, itemId: i.id, count: i.count + 1 })}>+</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {!adding ? (
+        <button type="button" className="magic-item-add" disabled={disabled} onClick={() => { setAdding(true); setPick(null); setQuery(""); setCount(1); }}>+ Tambah barang</button>
+      ) : (
+        <div className="magic-item-form bag-form">
+          <label>Cari compendium (potion, barang biasa) atau ketik nama barang kustom
+            <input autoFocus value={query} placeholder="mis. Potion of Healing, Rope, Torch…" onChange={(e) => { setQuery(e.target.value); setPick(null); }} />
+          </label>
+          <div className="bag-results">
+            {results.map((i) => (
+              <button type="button" key={i.ref} className={pick?.ref === i.ref ? "on" : ""} onClick={() => setPick(i)}>
+                <strong>{i.name}</strong>{i.heal && <small>{i.heal} HP</small>}<span>{i.desc}</span>
+              </button>
+            ))}
+            {q && !results.some((i) => i.name.toLowerCase() === q) && (
+              <button type="button" className={pick && !pick.ref ? "on" : ""} onClick={() => setPick({ name: query.trim() })}>
+                <strong>Barang kustom: “{query.trim()}”</strong><span>Isi deskripsi/dadu heal di bawah (opsional)</span>
+              </button>
+            )}
+          </div>
+          {pick && !pick.ref && (
+            <div className="bag-custom">
+              <label>Deskripsi<input value={pick.desc || ""} maxLength={300} onChange={(e) => setPick({ ...pick, desc: e.target.value })} /></label>
+              <label>Dadu heal (opsional)<input value={pick.heal || ""} placeholder="mis. 2d4+2" onChange={(e) => setPick({ ...pick, heal: e.target.value })} /></label>
+            </div>
+          )}
+          <div className="magic-item-actions">
+            <label className="bag-count">Jumlah<input type="number" min={1} max={99} value={count} onChange={(e) => setCount(Math.max(1, Math.min(99, e.target.valueAsNumber || 1)))} /></label>
+            <button type="button" onClick={() => setAdding(false)}>Batal</button>
+            <button type="button" className="primary" disabled={disabled || !pick} onClick={() => pick && request({ type: "bag", op: "add", id: character.id, item: { ...pick, count } }, () => { setAdding(false); setPick(null); setQuery(""); })}>
+              Tambahkan{pick ? ` ${count}× ${pick.name}` : ""}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Heroic Inspiration (saklar + lempar ulang roll terakhir) dan Death Save (saat HP 0).
+function InspirationDeath({ character, disabled, request, socket, onError, compact }: { character: Character; disabled: boolean; request: (p: Record<string, unknown>) => void; socket: Socket | null; onError: (m: string) => void; compact?: boolean }) {
+  const roll = (payload: Record<string, unknown>) =>
+    socket?.timeout(15000).emit("dice:roll", { characterId: character.id, ...payload }, (err: Error | null, res?: { error?: string }) => { if (err || res?.error) onError(res?.error || "Roll belum terkonfirmasi."); });
+  const has = !!character.heroicInspiration;
+  return (
+    <div className={`insp-death${compact ? " compact" : ""}`}>
+      <button type="button" role="switch" aria-checked={has} className={`insp-toggle${has ? " on" : ""}`} disabled={disabled}
+        title="Heroic Inspiration: pakai untuk melempar ulang satu roll. Human mendapatkannya tiap Long Rest."
+        onClick={() => request({ type: "inspiration", id: character.id, on: !has })}>
+        <span aria-hidden="true">✦</span> Heroic Inspiration
+      </button>
+      {has && (
+        <button type="button" className="insp-reroll" disabled={disabled} title="Pakai Heroic Inspiration: lempar ulang roll terakhir dari sheet ini" onClick={() => roll({ reroll: true })}>
+          Lempar ulang roll terakhir
+        </button>
+      )}
+      {character.hp <= 0 && (
+        <button type="button" className="death-roll" disabled={disabled} title="Death Save: 10+ sukses, nat 20 bangun 1 HP, nat 1 dua gagal" onClick={() => roll({ kind: "death", key: "death", mode: "normal" })}>
+          ☠ Death Save <small>{"●".repeat(character.deathSuccess)}{"○".repeat(3 - character.deathSuccess)} / {"✖".repeat(character.deathFailure)}{"·".repeat(3 - character.deathFailure)}</small>
+        </button>
+      )}
+    </div>
+  );
+}
+
+// Item sihir & modifier: bonus tetap ke attack/damage senjata, AC, save, check, initiative, spell attack, spell DC.
+function MagicItems({ character, disabled, request }: { character: Character; disabled: boolean; request: (p: Record<string, unknown>, done?: () => void) => void }) {
+  const blank = { name: "", attune: false, weapon: "" } as Partial<MagicItem> & { name: string };
+  const [draft, setDraft] = useState<(Partial<MagicItem> & { name: string }) | null>(null);
+  const items = character.items || [];
+  const weapons = character.sheet.attacks.filter((a) => !a.id.startsWith("spell:"));
+  const summary = (i: MagicItem) => ITEM_BONUSES.filter((k) => i[k]).map((k) => `${ITEM_LABELS[k]} ${(i[k] as number) > 0 ? "+" : ""}${i[k]}`).join(" · ") + (i.weapon ? ` (${weapons.find((w) => w.id === i.weapon)?.name || i.weapon})` : "");
+  const save = () => draft && request({ type: "item", op: "save", id: character.id, itemId: draft.id, item: draft }, () => setDraft(null));
+  return (
+    <section className="magic-items">
+      <h3>Item sihir & modifier <small>Attunement {attunedCount(items)}/{MAX_ATTUNED}</small></h3>
+      <p className="sheet-empty-note">Bonus item yang <b>aktif</b> otomatis masuk ke roll dan ke AC/DC di sheet. Contoh: Longsword +1 (Attack +1, Damage +1), Ring of Protection (AC +1, Save +1).</p>
+      <ul className="magic-item-list">
+        {items.map((i) => (
+          <li key={i.id} className={i.active ? "on" : ""}>
+            <button type="button" role="switch" aria-checked={i.active} className={`effect-switch${i.active ? " on" : ""}`} disabled={disabled} onClick={() => request({ type: "item", op: "toggle", id: character.id, itemId: i.id })}>
+              <i aria-hidden="true" /><span>{i.name}</span>{i.attune && <small>attuned</small>}
+            </button>
+            <em>{summary(i) || "tanpa bonus"}</em>
+            <button type="button" className="link-button" disabled={disabled} onClick={() => setDraft({ ...i, weapon: i.weapon || "" })}>Ubah</button>
+            <button type="button" className="link-button danger" disabled={disabled} onClick={() => { if (window.confirm(`Hapus ${i.name}?`)) request({ type: "item", op: "remove", id: character.id, itemId: i.id }); }}>Hapus</button>
+          </li>
+        ))}
+      </ul>
+      {!draft ? (
+        <button type="button" className="magic-item-add" disabled={disabled} onClick={() => setDraft({ ...blank })}>+ Tambah item / modifier</button>
+      ) : (
+        <div className="magic-item-form">
+          <label>Nama<input value={draft.name} maxLength={60} placeholder="mis. Longsword +1" onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+          <label className="check"><input type="checkbox" checked={!!draft.attune} onChange={(e) => setDraft({ ...draft, attune: e.target.checked })} /> Butuh attunement</label>
+          <label>Senjata (untuk Attack/Damage)
+            <select value={draft.weapon || ""} onChange={(e) => setDraft({ ...draft, weapon: e.target.value })}>
+              <option value="">Semua senjata</option>
+              {weapons.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </label>
+          <div className="magic-item-bonuses">
+            {ITEM_BONUSES.map((k) => (
+              <label key={k}>{ITEM_LABELS[k]}<input type="number" min={-10} max={10} value={(draft[k] as number | undefined) ?? 0} onChange={(e) => setDraft({ ...draft, [k]: Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : 0 })} /></label>
+            ))}
+          </div>
+          <div className="magic-item-actions">
+            <button type="button" onClick={() => setDraft(null)}>Batal</button>
+            <button type="button" className="primary" disabled={disabled || !draft.name.trim()} onClick={save}>Simpan</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+// Label damage/attack mengikuti efek aktif (mis. Rage +2, Sneak Attack +2d6).
+function damageWithEffects(character: Character, attack: { id: string; damage: string }) {
+  const e = rollEffects(character, "damage", attack.id);
+  let text = attack.damage;
+  if (e.damageFlat) {
+    const m = text.match(/^(\d+d\d+)([+-]\d+)?$/);
+    if (m) { const flat = Number(m[2] || 0) + e.damageFlat; text = `${m[1]}${flat >= 0 ? "+" : ""}${flat}`; }
+    else if (/^\d+$/.test(text)) text = String(Number(text) + e.damageFlat);
+  }
+  return text + e.dice.map((d) => `+${d.count}d${d.sides}${d.flat ? `+${d.flat}` : ""}`).join("");
+}
+// Label attack: bonus + to-hit efek, ditambah dadu d20 tambahan (mis. Bless +1d4).
+function attackLabel(character: Character, attack: { id: string; bonus: number }) {
+  const e = rollEffects(character, attack.id === "spell" ? "spell" : "attack", attack.id === "spell" ? "" : attack.id);
+  const total = attack.bonus + e.toHit;
+  return `${total >= 0 ? "+" : ""}${total}` + e.dice.map((d) => `+${d.count}d${d.sides}`).join("");
+}
 
 const steps = [
   "Class",
@@ -109,6 +315,72 @@ function WeaponMasteryIntro({ classId, count }: { classId: string; count: number
     </div>
   );
 }
+// Fitur aktif ala sheet Roll20: saklar (Rage, Reckless Attack, Sneak Attack, ...), tombol Pakai (Second Wind, Turn Undead, ...),
+// buff dari sekutu (Bless, Guidance, Shield of Faith), dan penanda fitur pasif.
+function EffectSwitches({ character, disabled, onToggle, compact }: { character: Character; disabled: boolean; onToggle: (id: string, on: boolean) => void; compact?: boolean }) {
+  const effects = effectsFor(character), passives = passivesFor(character);
+  const left = (resource?: string) => {
+    if (!resource) return null;
+    const r = resources(character.build, character.sheet).find((item) => item.id === resource);
+    return r ? r.max - (character.resourcesUsed?.[resource] || 0) : null;
+  };
+  const slotsLeft = (from?: number) => {
+    if (!from) return null;
+    return Object.entries(character.sheet.slotsByLevel || {}).filter(([lvl]) => Number(lvl) >= from).reduce((sum, [lvl, n]) => sum + n - (character.spellSlotsUsed?.[lvl] || 0), 0);
+  };
+  const chip = (e: (typeof effects)[number]) => {
+    const on = e.kind !== "use" && isOn(character, e);
+    const uses = left(e.resource) ?? slotsLeft(e.slot);
+    const blocked = !!e.needs && !character.active?.includes(e.needs);
+    const title = `${e.name}: ${e.note}${uses !== null ? ` · sisa ${uses}${e.slot ? " slot" : ""}` : ""}`;
+    if (e.kind === "use")
+      return (
+        <button key={e.id} type="button" className="effect-use" disabled={disabled || uses === 0} title={title} onClick={() => onToggle(e.id, true)}>
+          <span>{e.name}</span>
+          {uses !== null && <small>{uses}</small>}
+          <b>Pakai</b>
+        </button>
+      );
+    return (
+      <button
+        key={e.id}
+        type="button"
+        role="switch"
+        aria-checked={on}
+        className={`effect-switch${on ? " on" : ""}${e.once ? " once" : ""}`}
+        disabled={disabled || (!on && (uses === 0 || blocked))}
+        title={blocked && !on ? `${title} (nyalakan ${effects.find((x) => x.id === e.needs)?.name} dulu)` : title}
+        onClick={() => onToggle(e.id, !on)}
+      >
+        <i aria-hidden="true" />
+        <span>{e.name}</span>
+        {uses !== null && <small>{uses}</small>}
+      </button>
+    );
+  };
+  const mine = effects.filter((e) => e.group !== "ally"), ally = effects.filter((e) => e.group === "ally");
+  return (
+    <div className={`effect-panel${compact ? " compact" : ""}`}>
+      {(mine.length > 0 || passives.length > 0) && (
+        <div className="effect-switches" aria-label="Fitur class">
+          {mine.filter((e) => e.kind !== "use").map(chip)}
+          {mine.filter((e) => e.kind === "use").map(chip)}
+          {passives.map((p) => (
+            <span key={p.id} className="effect-passive" title={`${p.name}: ${p.note}`}>
+              {p.name}
+              <small>pasif</small>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="effect-switches effect-ally" aria-label="Buff dari sekutu">
+        <em>Buff sekutu</em>
+        {ally.map(chip)}
+      </div>
+    </div>
+  );
+}
+
 function WeaponMasterySheet({ character }: { character: Character }) {
   const picks = character.build.choices["class.weapon-mastery"] || [];
   const count = weaponMasteryCount(character.build.classId, character.build.level || 1);
@@ -374,7 +646,7 @@ export default function Characters({
     if (!socket || !connected) return;
     socket.emit("chat:send", `${title}\n${description}`.slice(0, 500));
   }
-  function roll(kind: string, key = "") {
+  function roll(kind: string, key = "", extra: Record<string, unknown> = {}) {
     if (!character || !socket || busy) return;
     setBusy(true);
     setError("");
@@ -387,7 +659,8 @@ export default function Characters({
           kind,
           key,
           mode: rollMode,
-          critical: kind === "damage" && critical,
+          critical: (kind === "damage" || kind === "spell-roll") && critical,
+          ...extra,
         },
         (err: Error | null, result?: { error?: string }) => {
           setBusy(false);
@@ -458,6 +731,9 @@ export default function Characters({
         : g.name.length > 32 ? `${g.name.slice(0, 30)}…` : g.name;
       for (const id of ids) if (!taken.has(id)) taken.set(id, source);
     }
+    // Skill otomatis dari species (mis. Goliath MotM: Athletics) atau subclass juga dianggap sudah dimiliki.
+    if (kind === "skill")
+      for (const id of fixedSkillsFor(build)) if (!taken.has(id)) taken.set(id, build.subclassId === "warrior-of-mercy" && ["insight", "medicine"].includes(id) ? "Subclass" : "Species");
     return taken;
   }
   function groupUI(group: ChoiceGroup) {
@@ -683,11 +959,13 @@ export default function Characters({
               </div>
 
               <div className="qs-vitals">
-                <div><span>AC</span><strong>{character.sheet.ac}</strong></div>
-                <button disabled={off} onClick={() => roll("initiative")} title="Roll initiative"><span>Init</span><strong>{sign(character.sheet.initiative)}</strong></button>
+                <div><span>AC</span><strong>{effAc(character)}</strong></div>
+                <button disabled={off} onClick={() => roll("initiative")} title="Roll initiative"><span>Init</span><strong>{sign(effInit(character))}</strong></button>
                 <div><span>Speed</span><strong>{character.sheet.speed}</strong></div>
                 <div><span>Prof</span><strong>+{character.sheet.proficiency}</strong></div>
               </div>
+
+              <InspirationDeath compact character={character} disabled={off || busy} request={(p) => request(p)} socket={socket} onError={setError} />
 
               <div className="qs-mode" role="radiogroup" aria-label="Mode d20">
                 {([["disadvantage", "Disadv"], ["normal", "Normal"], ["advantage", "Adv"]] as const).map(([mode, label]) => (
@@ -721,20 +999,23 @@ export default function Characters({
                 })}
               </div>
 
+              <BagPanel compact character={character} tokens={tokens} disabled={off || busy} request={request} socket={socket} onError={setError} />
+
               {(!!visibleAttacks(character).length || character.sheet.spellAbility) && (
                 <section className="qs-section">
                   <h3>Serangan</h3>
+                  <EffectSwitches compact character={character} disabled={off || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} />
                   {visibleAttacks(character).slice(0, 6).map((attack) => (
                     <div className="qs-attack" key={attack.id}>
                       <span title={attack.name}>{attack.name}{attack.mastery && <b className="mastery-tag" title={`Weapon Mastery · ${attack.mastery.name}: ${attack.mastery.note}`}>{attack.mastery.name}</b>}<Requirement label="?" text="Roll serangan bukan satu aksi tersendiri. Ikuti Attack action atau fitur yang mengizinkan serangan ini." /></span>
-                      <button disabled={off} onClick={() => roll("attack", attack.id)}>{sign(attack.bonus)}</button>
-                      <button disabled={off} onClick={() => roll("damage", attack.id)}>{attack.damage}</button>
+                      <button disabled={off} onClick={() => roll("attack", attack.id)}>{attackLabel(character, attack)}</button>
+                      <button disabled={off} onClick={() => roll("damage", attack.id)}>{damageWithEffects(character, attack)}</button>
                     </div>
                   ))}
                   {character.sheet.spellAbility && (
                     <div className="qs-attack">
-                      <span>Spell · DC {character.sheet.spellDC}</span>
-                      <button disabled={off} onClick={() => roll("spell")}>+{character.sheet.spellAttack}</button>
+                      <span>Spell · DC {effDC(character)}</span>
+                      <button disabled={off} onClick={() => roll("spell")}>{attackLabel(character, { id: "spell", bonus: character.sheet.spellAttack ?? 0 })}</button>
                       <span />
                     </div>
                   )}
@@ -768,7 +1049,7 @@ export default function Characters({
               )}
 
               <details className="qs-section qs-skills">
-                <summary>Skills <small>Passive Perception {character.sheet.passivePerception}</small></summary>
+                <summary>Skills <small>Passive: Perception {effPassive(character, "perception")} · Insight {effPassive(character, "insight")} · Investigation {effPassive(character, "investigation")}</small></summary>
                 <div>
                   {character.sheet.skills.map((skill) => (
                     <button key={skill.id} disabled={off} onClick={() => roll("skill", skill.id)}>
@@ -1558,13 +1839,26 @@ export default function Characters({
                     >
                       Export JSON
                     </button>
+                    {(dm || character.ownerId === playerId) && (
+                      <button
+                        className="sheet-delete"
+                        disabled={busy}
+                        title="Hapus karakter ini (token di peta tetap ada)"
+                        onClick={() => {
+                          if (!window.confirm(`Hapus karakter "${character.sheet.name}"? Ini tidak bisa dibatalkan.`)) return;
+                          request({ type: "delete", id: character.id }, () => setSelected(""));
+                        }}
+                      >
+                        Hapus karakter
+                      </button>
+                    )}
                   </div>
                 </header>
                 <div className="sheet2-vitals">
                   <div className="sheet2-vital"><span>Proficiency</span><strong>+{character.sheet.proficiency}</strong></div>
-                  <div className="sheet2-vital sheet2-ac"><span>Armor Class</span><strong>{character.sheet.ac}</strong></div>
+                  <div className="sheet2-vital sheet2-ac" title={itemTotals(character).ac ? `${character.sheet.ac} + ${itemTotals(character).ac} dari item` : undefined}><span>Armor Class</span><strong>{effAc(character)}</strong></div>
                   <button className="sheet2-vital" disabled={!connected || busy} onClick={() => roll("initiative")} title="Roll initiative (tersimpan di tracker)">
-                    <span>Initiative</span><strong>{sign(character.sheet.initiative)}</strong><Dice5 size={13} />
+                    <span>Initiative</span><strong>{sign(effInit(character))}</strong><Dice5 size={13} />
                   </button>
                   <div className="sheet2-vital">
                     <span>Speed</span><strong>{character.sheet.speed} ft</strong>
@@ -1592,6 +1886,7 @@ export default function Characters({
                     </div>
                   </div>
                 </div>
+                <InspirationDeath character={character} disabled={!connected || busy} request={(p) => request(p)} socket={socket} onError={setError} />
                 {character.concentrationSaveDC && (
                   <p role="status" className="character-error">
                     Concentration: lakukan CON save DC {character.concentrationSaveDC}. Jika gagal, akhiri concentration di tab Spells.
@@ -1636,9 +1931,9 @@ export default function Characters({
                     </section>
                     <section className="sheet2-passives">
                       <h3>Passive</h3>
-                      <div><span>Perception</span><b>{character.sheet.passivePerception}</b></div>
-                      <div><span>Insight</span><b>{10 + skillBonus("insight")}</b></div>
-                      <div><span>Investigation</span><b>{10 + skillBonus("investigation")}</b></div>
+                      <div><span>Perception</span><b>{effPassive(character, "perception")}</b></div>
+                      <div><span>Insight</span><b>{effPassive(character, "insight")}</b></div>
+                      <div><span>Investigation</span><b>{effPassive(character, "investigation")}</b></div>
                     </section>
                     <section className="sheet2-profs">
                       <h3>Proficiency & bahasa</h3>
@@ -1856,6 +2151,8 @@ export default function Characters({
                     />
                     Critical damage (dua kali damage dice)
                   </label>
+                  {(effectsFor(character).length > 0 || passivesFor(character).length > 0) && <h3>Fitur aktif</h3>}
+                  <EffectSwitches character={character} disabled={!connected || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} />
                   <h3>Serangan</h3>
                   <p className="sheet-empty-note">Umumnya lewat Aksi (Attack). Aksi Bonus atau Reaksi hanya jika fitur/pemicu mengizinkan; tombol roll tidak menghabiskan aksi otomatis. Waktu spell ada di tab Spell.</p>
                   {visibleAttacks(character).length < character.sheet.attacks.length && (
@@ -1871,14 +2168,13 @@ export default function Characters({
                         disabled={!connected || busy}
                         onClick={() => roll("attack", a.id)}
                       >
-                        Attack {a.bonus >= 0 ? "+" : ""}
-                        {a.bonus}
+                        Attack {attackLabel(character, a)}
                       </button>
                       <button
                         disabled={!connected || busy}
                         onClick={() => roll("damage", a.id)}
                       >
-                        Damage {a.damage}
+                        Damage {damageWithEffects(character, a)}
                       </button>
                     </div>
                   ))}
@@ -1890,14 +2186,14 @@ export default function Characters({
                       <strong>
                         Spell attack
                         <small>
-                          {character.sheet.spellAbility.toUpperCase()} · DC {character.sheet.spellDC}
+                          {character.sheet.spellAbility.toUpperCase()} · DC {effDC(character)}
                         </small>
                       </strong>
                       <button
                         disabled={!connected || busy}
                         onClick={() => roll("spell")}
                       >
-                        Attack +{character.sheet.spellAttack}
+                        Attack {attackLabel(character, { id: "spell", bonus: character.sheet.spellAttack ?? 0 })}
                       </button>
                     </div>
                   )}
@@ -1912,6 +2208,8 @@ export default function Characters({
                   hidden={sheetTab !== "equipment"}
                   className="sheet-section"
                 >
+                  <BagPanel character={character} tokens={tokens} disabled={!connected || busy} request={request} socket={socket} onError={setError} />
+                  <MagicItems character={character} disabled={!connected || busy} request={request} />
                   <h3>Inventory</h3>
                   <p className="sheet-empty-note">Nyalakan saklar <b>Dipakai</b> pada senjata yang sedang dipegang — hanya itu yang muncul di Combat. Armor & shield yang dipakai langsung mengubah AC.</p>
                   <ul className="inventory-list">

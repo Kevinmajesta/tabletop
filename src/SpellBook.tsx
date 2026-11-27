@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, ChevronDown, Dices, Search, Send, Sparkles, X } from 'lucide-react';
+import { BookOpen, ChevronDown, Dices, Search, Send, Sparkles, Wand2, X } from 'lucide-react';
 import ActionEconomy from './ActionEconomy';
 import { revisedCatalog as catalog, spellLimits, type Character } from '../server/characters';
+import { spellRoll, spellMech, slotLeft, ABILITY_NAME } from '../server/spell-cast';
+import { itemTotals } from '../server/effects';
 import './spellbook.css';
 
 type SpellInfo = (typeof catalog.spells)[number] & {
@@ -19,13 +21,15 @@ export default function SpellBook({ character, connected, busy, request, roll, s
   connected: boolean;
   busy: boolean;
   request: (payload: Record<string, unknown>, done?: (id?: string) => void) => void;
-  roll: (kind: string, key?: string) => void;
+  roll: (kind: string, key?: string, extra?: Record<string, unknown>) => void;
   sendToChat: (title: string, description: string) => void;
 }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [open, setOpen] = useState<string | null>(null);
   const [preparedDraft, setPreparedDraft] = useState<string[] | null>(null);
+  // Level slot pilihan per spell untuk Cast/roll (upcast).
+  const [slotPick, setSlotPick] = useState<Record<string, number>>({});
   const sheet = character.sheet;
   const locked = !connected || busy;
   const concentrating = character.concentration ? spellOf(character.concentration) : undefined;
@@ -58,6 +62,48 @@ export default function SpellBook({ character, connected, busy, request, roll, s
   const validPrepared = (ids: string[]) => ids.filter((id) => prepareChoices.some((s) => s.index === id));
   const currentPrepared = validPrepared(character.build.classId === 'wizard' ? character.build.prepared : character.build.spells);
 
+  // Slot yang bisa dipakai untuk spell level tertentu (level spell sampai 9, yang masih ada sisanya).
+  const slotOptions = (level: number) => slotRows.map(([l]) => Number(l)).filter((l) => l >= level);
+  const chosenSlot = (s: SpellInfo) => {
+    const level = s.level ?? 0;
+    if (!level) return 0;
+    const opts = slotOptions(level);
+    const picked = slotPick[s.index];
+    return picked && opts.includes(picked) ? picked : opts.find((l) => slotLeft(character, l) > 0) ?? opts[0] ?? level;
+  };
+  const castControls = (s: SpellInfo, ready: boolean, innate = false) => {
+    const level = s.level ?? 0;
+    const slot = innate ? 0 : chosenSlot(s);
+    const mech = spellMech(s.index);
+    const preview = spellRoll(character, s.index, slot || level);
+    const opts = slotOptions(level);
+    const noSlot = !innate && level > 0 && slotLeft(character, slot) <= 0;
+    return (
+      <div className="sb-cast">
+        {!innate && level > 0 && opts.length > 0 && (
+          <label className="sb-slot-pick">Slot
+            <select value={slot} disabled={locked} onChange={(e) => setSlotPick({ ...slotPick, [s.index]: Number(e.target.value) })}>
+              {opts.map((l) => <option key={l} value={l}>Lv {l}{l > level ? ' (upcast)' : ''} · sisa {slotLeft(character, l)}</option>)}
+            </select>
+          </label>
+        )}
+        <button type="button" className="sb-cast-btn" disabled={locked || !ready || noSlot} title={!ready ? 'Belum prepared' : noSlot ? 'Slot habis' : 'Pakai slot dan umumkan di chat'}
+          onClick={() => request({ type: 'cast', id: character.id, spell: s.index, slot, ritual: false })}>
+          <Wand2 size={13} />Cast{mech?.save ? ` · DC ${(sheet.spellDC ?? 0) + itemTotals(character).spellDC} ${ABILITY_NAME[mech.save].slice(0, 3).toUpperCase()}` : ''}
+        </button>
+        {s.ritual && !innate && level > 0 && (
+          <button type="button" disabled={locked} title="Ritual: +10 menit, tanpa slot" onClick={() => request({ type: 'cast', id: character.id, spell: s.index, slot: 0, ritual: true })}>Cast ritual</button>
+        )}
+        {mech?.attack && <button type="button" disabled={locked} onClick={() => roll('spell')}><Dices size={13} />Spell attack</button>}
+        {preview && (
+          <button type="button" disabled={locked} onClick={() => roll('spell-roll', s.index, { slot: slot || level })}>
+            <Dices size={13} />{preview.kind === 'heal' ? 'Heal' : 'Damage'} {preview.text}{preview.type ? ` ${preview.type}` : ''}
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const chatText = (s: SpellInfo) => [
     `${levelName(s.level ?? 0)}${s.school?.name ? ` · ${s.school.name}` : ''}`,
     `${s.casting_time || '—'} · ${s.range || '—'} · ${s.duration || '—'}`,
@@ -71,8 +117,8 @@ export default function SpellBook({ character, connected, busy, request, roll, s
         {sheet.spellAbility ? (
           <div className="sb-stats">
             <div><small>Ability</small><strong>{sheet.spellAbility.toUpperCase()}</strong></div>
-            <div><small>Save DC</small><strong>{sheet.spellDC}</strong></div>
-            <div><small>Attack</small><strong>+{sheet.spellAttack}</strong></div>
+            <div><small>Save DC</small><strong>{(sheet.spellDC ?? 0) + itemTotals(character).spellDC}</strong></div>
+            <div><small>Attack</small><strong>+{(sheet.spellAttack ?? 0) + itemTotals(character).spellAttack}</strong></div>
             <button type="button" className="sb-roll" disabled={locked} onClick={() => roll('spell')}><Dices size={14} />Lempar attack</button>
           </div>
         ) : <p className="sb-muted">Class ini tidak memakai spellcasting.</p>}
@@ -112,7 +158,10 @@ export default function SpellBook({ character, connected, busy, request, roll, s
         <div className="sb-innate">
           <h4>Spell bawaan species</h4>
           {sheet.innateSpells.map((spell) => (
-            <p key={spell.id}><strong>{spellOf(spell.id)?.name || spell.id}</strong> · {spell.ability.toUpperCase()} · DC {spell.dc} · attack +{spell.attack} · {spell.uses}</p>
+            <div key={spell.id} className="sb-innate-row">
+              <p><strong>{spellOf(spell.id)?.name || spell.id}</strong> · {spell.ability.toUpperCase()} · DC {spell.dc} · attack +{spell.attack} · {spell.uses}</p>
+              {spellOf(spell.id) && castControls(spellOf(spell.id)!, true, true)}
+            </div>
           ))}
         </div>
       )}
@@ -195,6 +244,7 @@ export default function SpellBook({ character, connected, busy, request, roll, s
                           <div><dt>Durasi</dt><dd>{s.concentration ? 'Concentration, ' : ''}{s.duration || '—'}</dd></div>
                         </dl>
                         <div className="sb-desc">{(s.desc || []).map((p, i) => <p key={i}>{p}</p>)}</div>
+                        {sheet.spellAbility && castControls(s, prepared)}
                         <div className="sb-detail-actions">
                           <button type="button" disabled={!connected} onClick={() => sendToChat(`📖 ${s.name}`, chatText(s))}><Send size={13} />Kirim ke chat</button>
                           {s.concentration && prepared && character.concentration !== s.index && (

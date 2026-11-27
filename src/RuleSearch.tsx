@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Search, X } from 'lucide-react';
 import { ruleEntries } from './rules-reference';
+import { compendiumItems } from '../server/compendium';
 import './rule-search.css';
 
 type Spell = {
@@ -11,10 +12,10 @@ type Spell = {
 type Named = { index: string; name: string; desc?: string[]; description?: string; equipment_categories?: { name: string }[]; prerequisites?: unknown };
 type Catalog = { spells: Spell[]; equipment: Named[]; feats: Named[] };
 
-type Category = 'Spell' | 'Kondisi' | 'Aksi' | 'Aturan' | 'Item' | 'Feat';
+type Category = 'Spell' | 'Kondisi' | 'Aksi' | 'Aturan' | 'Item' | 'Potion' | 'Feat';
 type Entry = { id: string; category: Category; name: string; meta: string; summary: string; body: string[]; facts?: [string, string][]; haystack: string };
 
-const categories: ('Semua' | Category)[] = ['Semua', 'Spell', 'Kondisi', 'Aksi', 'Aturan', 'Item', 'Feat'];
+const categories: ('Semua' | Category)[] = ['Semua', 'Spell', 'Kondisi', 'Aksi', 'Aturan', 'Item', 'Potion', 'Feat'];
 
 // Katalog SRD cukup besar, jadi diunduh sekali saat pencarian pertama kali dibuka.
 let catalogPromise: Promise<Catalog> | null = null;
@@ -61,6 +62,9 @@ function buildEntries(catalog: Catalog | null): Entry[] {
     const cats = (item.equipment_categories || []).map((c) => c.name.replace(/-/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())).join(' · ');
     list.push({ id: `item-${item.index}`, category: 'Item', name: item.name, meta: cats || 'Item', summary: body[0] || '', body, haystack: `${item.name} ${cats}`.toLowerCase() });
   }
+  // Compendium potion (bisa diberikan DM ke tas karakter di tab Inventory).
+  for (const potion of compendiumItems)
+    list.push({ id: `potion-${potion.ref}`, category: 'Potion', name: potion.name, meta: potion.rarity, summary: potion.desc, body: [potion.desc, ...(potion.heal ? [`Heal: ${potion.heal}`] : []), 'Beri ke karakter: buka sheet → tab Inventory → Tas → Tambah barang.'], facts: [['Kelangkaan', potion.rarity], ...(potion.heal ? [['Heal', potion.heal] as [string, string]] : [])], haystack: `${potion.name} potion ${potion.rarity}`.toLowerCase() });
   for (const feat of catalog.feats || []) {
     const body = textOf(feat);
     list.push({ id: `feat-${feat.index}`, category: 'Feat', name: feat.name, meta: 'Feat', summary: body[0] || '', body, haystack: feat.name.toLowerCase() });

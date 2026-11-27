@@ -1,12 +1,14 @@
 export type Point = { x: number; y: number };
 export type Grid = { columns: number; distance: number; unit: 'ft' | 'm'; diagonal: 'grid' | 'euclidean'; width: number; height: number; offsetX: number; offsetY: number };
 // kind 'draw' = goresan pensil bebas: titik-titiknya di points, warnanya di text (#rrggbb).
-export type Mark = { id: string; ownerId: string; kind: 'line' | 'circle' | 'cone' | 'rect' | 'text' | 'draw' | 'wall' | 'door' | 'window' | 'light' | 'reveal'; a: Point; b: Point; text: string; open?: boolean; points?: Point[] };
+export type Mark = { id: string; ownerId: string; kind: 'line' | 'circle' | 'cone' | 'rect' | 'text' | 'draw' | 'wall' | 'door' | 'window' | 'light' | 'reveal'; a: Point; b: Point; text: string; open?: boolean; locked?: boolean; points?: Point[]; radius?: number; off?: boolean };
+// Cahaya di peta: radius (satuan grid), off = dimatikan.
+export const lampRadius = (m: Mark, grid: Grid) => m.radius ?? distance(m.a, m.b, { ...grid, diagonal: 'euclidean' });
 // Efek suasana di atas peta, dipilih DM per scene.
 export const weathers = ['rain', 'storm', 'snow', 'fog', 'night', 'torch'] as const;
 export type Weather = typeof weathers[number];
 export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
-export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
+export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
 // Batas posisi (persen peta) untuk gambar peta/prop: boleh keluar dari tabel sampai 1,5× ukuran peta.
 export const PROP_MIN = -150, PROP_MAX = 250;
 // Gambar peta dan token minigame boleh ditaruh di luar tabel.
@@ -22,6 +24,12 @@ export function distance(a: Point, b: Point, grid: Grid) {
   const x = Math.abs(a.x - b.x) / 100 * grid.columns;
   const y = Math.abs(a.y - b.y) / 100 * grid.columns * grid.height / grid.width;
   return (grid.diagonal === 'grid' ? Math.max(x, y) : Math.hypot(x, y)) * grid.distance;
+}
+// Pemain boleh membuka/menutup pintu atau jendela bila salah satu tokennya berjarak paling jauh 2 kotak dari tengahnya.
+export const DOOR_REACH_CELLS = 2;
+export function canReachDoor(scene: Scene, door: Mark, playerId: string) {
+  const mid = { x: (door.a.x + door.b.x) / 2, y: (door.a.y + door.b.y) / 2 };
+  return scene.tokens.some((t) => t.ownerId === playerId && !t.minigame && !t.prop && !t.hidden && distance(t, mid, { ...scene.grid, diagonal: "grid" }) <= DOOR_REACH_CELLS * scene.grid.distance + 1e-6);
 }
 // Penghitung jarak tempuh (mis. scene maze): jarak yang ditempuh tiap token sejak giliran berganti atau GM mereset.
 // Batas per giliran (opsional): gerakan yang membuat total melewati batas ditolak.
@@ -66,8 +74,11 @@ export function visible(point: Point, scene: Scene, playerId: string, previewTok
   );
   const tokenLight = (token: BoardToken) => !!token.lightRange && !token.hidden && distance(token, point, grid) <= token.lightRange && inLightCone(token, point, scene.grid) && !blocked(token, point, scene.marks, sightPad);
   const revealed = scene.marks.some(m => m.kind === 'reveal' && point.x >= Math.min(m.a.x, m.b.x) && point.x <= Math.max(m.a.x, m.b.x) && point.y >= Math.min(m.a.y, m.b.y) && point.y <= Math.max(m.a.y, m.b.y));
+  const lampLit = scene.marks.some(m => m.kind === 'light' && !m.off && distance(m.a, point, grid) <= lampRadius(m, grid) && !blocked(m.a, point, scene.marks, sightPad));
+  // Area yang diterangi lampu terlihat dari jauh selama ada garis pandang, walau fog menyala.
+  if (lampLit && (!scene.vision || sources.some(t => !blocked(t, point, scene.marks, sightPad)))) return true;
   if (scene.fog && !revealed && !sources.some(tokenLight)) return false;
   if (!scene.vision) return true;
-  const lit = scene.daylight || scene.marks.some(m => m.kind === 'light' && distance(m.a, point, grid) <= distance(m.a, m.b, grid) && !blocked(m.a, point, scene.marks, sightPad)) || scene.tokens.some(tokenLight);
+  const lit = scene.daylight || scene.tokens.some(tokenLight);
   return sources.some(t => distance(t, point, grid) <= (t.visionRange ?? 60) && !blocked(t, point, scene.marks, sightPad)) && lit;
 }

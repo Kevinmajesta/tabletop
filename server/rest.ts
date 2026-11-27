@@ -32,6 +32,8 @@ export function spendHitDice(c: Character, count: number, die: number, roll: (si
 }
 
 export function applyRest(c: Character, kind: RestKind, opts: { hitDice?: number; die?: number; roll?: (sides: number) => number } = {}): RestResult {
+  // Istirahat mengakhiri efek aktif (Rage, Reckless Attack).
+  delete c.active;
   const hpBefore = c.hp;
   const restored: string[] = [];
   c.resourcesUsed ||= {};
@@ -56,6 +58,8 @@ export function applyRest(c: Character, kind: RestKind, opts: { hitDice?: number
     c.deathFailure = 0;
     c.concentration = '';
     c.concentrationSaveDC = undefined;
+    // Human · Resourceful (PHB 2024): dapat Heroic Inspiration setiap selesai Long Rest.
+    if (c.build.race === 'human' && !c.heroicInspiration) { c.heroicInspiration = true; restored.push('Heroic Inspiration'); }
   }
   const hitDice = kind === 'short' && opts.hitDice && opts.die && opts.roll ? spendHitDice(c, Math.min(20, opts.hitDice), opts.die, opts.roll) : null;
   return { name: c.sheet.name, kind, hpBefore, hpAfter: c.hp, maxHp: c.sheet.hp, slots, restored, hitDice };
