@@ -39,6 +39,7 @@ import { monsters, type Monster } from "../server/monsters";
 import "./monster-sheet.css";
 const Bestiary = lazy(() => import("./Bestiary"));
 import LightCone from "./LightCone";
+import TokenVisionSettings from "./TokenVisionSettings";
 import { polygonPath, sightPolygon, wallSegments } from "../server/lighting";
 import "./board-tools.css";
 import "./dm-menu.css";
@@ -631,7 +632,9 @@ export default function BoardTools({
   const lightingVersion = useRef(0);
   const ditherUrl = useMemo(() => (typeof document === "undefined" ? null : makeDither()), []);
   const lighting = useMemo(() => {
-    if (!((previewTokenId || !dm) && (scene.fog || scene.vision))) return null;
+    const restrictedView = !!((previewTokenId || !dm) && (scene.fog || scene.vision));
+    const activeLamps = lamps.filter((m) => !m.off);
+    if (!restrictedView && !activeLamps.length) return null;
     const ftPx = width / scene.grid.columns / scene.grid.distance;
     const segs = wallSegments(scene.marks, width, height);
     const shape = (center: { x: number; y: number }, rangeFt: number, cone?: { dir: number; angle: number }) => {
@@ -645,31 +648,31 @@ export default function BoardTools({
         { d: polygonPath(sightPolygon(c, (width / scene.grid.columns) * 0.6, segs)), opacity: 1 },
       ] };
     };
-    const activeLamps = scene.marks.filter((m) => m.kind === "light" && !m.off);
     const coneOf = (t: { lightShape?: string; lightDir?: number; lightAngle?: number }) => (t.lightShape === "cone" ? { dir: t.lightDir ?? 0, angle: t.lightAngle ?? 90 } : undefined);
     const sources = scene.tokens.filter((t) => !t.hidden && (previewTokenId ? t.id === previewTokenId : t.ownerId === playerId && t.visionSource));
     // Chrome tidak menggambar ulang <mask> yang isinya berubah, jadi setiap perubahan cahaya memakai id mask baru.
     lightingVersion.current += 1;
     return {
       v: lightingVersion.current,
-      sights: scene.vision ? sources.map((t) => shape(t, t.visionRange ?? 60)) : null,
-      lights: scene.vision && !scene.daylight ? [
+      restrictedView,
+      sights: restrictedView && scene.vision ? sources.map((t) => shape(t, t.visionRange ?? 60)) : null,
+      lights: restrictedView && scene.vision && !scene.daylight ? [
         ...scene.tokens.filter((t) => t.lightRange && !t.hidden).map((t) => shape(t, t.lightRange!, coneOf(t))),
       ] : null,
       // Lampu peta: terlihat dari jauh selama ada garis pandang dari token (atau untuk semua bila vision mati).
       lamps: activeLamps.map((m) => shape(m.a, lampRadius(m, { ...scene.grid, width, height }))),
       // Garis pandang ke cahaya: hanya kalau ada cahaya, dan hanya sejauh cahaya terjauh (bukan seluruh peta).
-      los: scene.vision && activeLamps.length ? sources.map((t) => {
+      los: restrictedView && scene.vision && activeLamps.length ? sources.map((t) => {
         const o = { x: (t.x / 100) * width, y: (t.y / 100) * height };
         const reach = Math.max(...activeLamps.map((m) => Math.hypot((m.a.x / 100) * width - o.x, (m.a.y / 100) * height - o.y) + (lampRadius(m, { ...scene.grid, width, height }) / scene.grid.distance) * (width / scene.grid.columns)));
         return polygonPath(sightPolygon(o, Math.min(reach, Math.hypot(width, height)), segs));
       }) : null,
-      fog: scene.fog ? {
+      fog: restrictedView && scene.fog ? {
         lights: sources.filter((t) => t.lightRange).map((t) => shape(t, t.lightRange!, coneOf(t))),
         reveals: scene.marks.filter((m) => m.kind === "reveal").map((m) => ({ x: (Math.min(m.a.x, m.b.x) / 100) * width, y: (Math.min(m.a.y, m.b.y) / 100) * height, w: (Math.abs(m.a.x - m.b.x) / 100) * width, h: (Math.abs(m.a.y - m.b.y) / 100) * height })),
       } : null,
     };
-  }, [scene, playerId, previewTokenId, dm, width, height]);
+  }, [scene, playerId, previewTokenId, dm, width, height, lamps]);
   // Lapisan bentuk/dinding/pintu: hanya dibangun ulang bila bentuknya berubah, bukan setiap token bergeser
   // (peta labirin bisa berisi ribuan dinding). Pemain butuh posisi token untuk ikon pintu yang bisa dijangkau.
   const marksLayer = useMemo(
@@ -1266,22 +1269,8 @@ export default function BoardTools({
                     {dm && dmMenu && (
                       <section className="dm-section">
                         <h3>Khusus DM</h3>
-                        <label className="board-checkbox">
-                          <input type="checkbox" checked={!!token.hidden} onChange={(e) => action({ type: "token:update", id: token.id, hidden: e.target.checked })} />
-                          Sembunyikan dari pemain
-                        </label>
-                        <label className="board-checkbox">
-                          <input type="checkbox" checked={!!token.visionSource} onChange={(e) => action({ type: "token:update", id: token.id, visionSource: e.target.checked })} />
-                          Jadi sumber pandangan pemain
-                        </label>
-                        <div className="dm-grid-2">
-                          {(["visionRange", "lightRange"] as const).map((key) => (
-                            <label key={key}>
-                              {key === "visionRange" ? "Jarak pandang" : "Jarak cahaya"} ({scene.grid.unit})
-                              <input type="number" min={0} max={1000} value={token[key] ?? (key === "visionRange" ? 60 : 0)} onChange={(e) => action({ type: "token:update", id: token.id, [key]: e.target.valueAsNumber })} />
-                            </label>
-                          ))}
-                        </div>
+                        <TokenVisionSettings token={token} unit={scene.grid.unit} disabled={!connected}
+                          onChange={(patch) => action({ type: "token:update", id: token.id, ...patch })} />
                         {!!token.lightRange && (
                           <LightCone shape={token.lightShape === "cone" ? "cone" : "circle"} angle={token.lightAngle ?? 90} dir={token.lightDir ?? 0} canShape disabled={!connected}
                             onChange={(patch) => action({ type: "token:update", id: token.id, ...patch })} />
@@ -1512,30 +1501,49 @@ export default function BoardTools({
               {lighting.fog.reveals.map((r, i) => <rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} fill="#fff" />)}
               {lighting.fog.lights.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`f${i}`)})`} fillOpacity={l.opacity} />))}
             </mask>}
-            {lighting.lamps.map((s, i) => grad(id(`p${i}`), s, "#000"))}
+            {lighting.restrictedView && lighting.lamps.map((s, i) => grad(id(`p${i}`), s, "#000"))}
+            {lighting.lamps.map((s, i) => (
+              <radialGradient key={i} id={id(`torch${i}`)} gradientUnits="userSpaceOnUse" cx={s.cx} cy={s.cy} r={s.r}>
+                <stop offset="0%" stopColor="#f8df9a" stopOpacity={0.25} />
+                <stop offset="28%" stopColor="#e7b962" stopOpacity={0.19} />
+                <stop offset="62%" stopColor="#d58c39" stopOpacity={0.10} />
+                <stop offset="100%" stopColor="#ff851b" stopOpacity={0} />
+              </radialGradient>
+            ))}
             {lighting.los && <mask id={id("los")} {...box}><rect width={width} height={height} fill="#000" />{lighting.los.map((d, i) => <path key={i} d={d} fill="#fff" />)}</mask>}
             {/* Tepi bayangan dinding dibuat lembut: area terlihat di-blur sedikit (sekitar 1/5 kotak). */}
-            <filter id={id("soft")} filterUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
-              <feGaussianBlur stdDeviation={Math.max(2, (width / scene.grid.columns) * 0.2)} />
-            </filter>
-            <mask id={id("dark")} {...box}>
-              <rect width={width} height={height} fill="#fff" />
-              <g filter={`url(#${id("soft")})`}>
-              <g mask={lighting.fog ? `url(#${id("fog")})` : undefined}>
-                <g mask={lighting.lights ? `url(#${id("lit")})` : undefined}>
-                  {lighting.sights ? lighting.sights.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`s${i}`)})`} fillOpacity={l.opacity} />)) : <rect width={width} height={height} fill="#000" />}
+            {lighting.restrictedView && <>
+              <filter id={id("soft")} filterUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
+                <feGaussianBlur stdDeviation={Math.max(2, (width / scene.grid.columns) * 0.2)} />
+              </filter>
+              <mask id={id("dark")} {...box}>
+                <rect width={width} height={height} fill="#fff" />
+                <g filter={`url(#${id("soft")})`}>
+                  <g mask={lighting.fog ? `url(#${id("fog")})` : undefined}>
+                    <g mask={lighting.lights ? `url(#${id("lit")})` : undefined}>
+                      {lighting.sights ? lighting.sights.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`s${i}`)})`} fillOpacity={l.opacity} />)) : <rect width={width} height={height} fill="#000" />}
+                    </g>
+                  </g>
+                  {!!lighting.lamps.length && <g mask={lighting.los ? `url(#${id("los")})` : undefined}>{lighting.lamps.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`p${i}`)})`} />))}</g>}
                 </g>
-              </g>
-              {!!lighting.lamps.length && <g mask={lighting.los ? `url(#${id("los")})` : undefined}>{lighting.lamps.map((s, i) => s.layers.map((l, j) => <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`p${i}`)})`} />))}</g>}
-              </g>
-            </mask>
+              </mask>
+            </>}
           </defs>
-          <rect className="vision-darkness" width={width} height={height} fill="#11151c" mask={`url(#${id("dark")})`} />
-          {/* Dither halus: memecah pita warna 8-bit di tepi gradien gelap. */}
-          {ditherUrl && <>
-            <pattern id={id("dither")} patternUnits="userSpaceOnUse" width={128} height={128}><image href={ditherUrl} width={128} height={128} style={{ imageRendering: "pixelated" }} /></pattern>
-            <rect width={width} height={height} fill={`url(#${id("dither")})`} mask={`url(#${id("dark")})`} opacity={0.5} />
+          {lighting.restrictedView && <>
+            <rect className="vision-darkness" width={width} height={height} fill="#11151c" mask={`url(#${id("dark")})`} />
+            {/* Dither halus: memecah pita warna 8-bit di tepi gradien gelap. */}
+            {ditherUrl && <>
+              <pattern id={id("dither")} patternUnits="userSpaceOnUse" width={128} height={128}><image href={ditherUrl} width={128} height={128} style={{ imageRendering: "pixelated" }} /></pattern>
+              <rect width={width} height={height} fill={`url(#${id("dither")})`} mask={`url(#${id("dark")})`} opacity={0.5} />
+            </>}
           </>}
+          {!!lighting.lamps.length && (
+            <g mask={lighting.los ? `url(#${id("los")})` : undefined}>
+              {lighting.lamps.map((s, i) => s.layers.map((l, j) => (
+                <path key={`${i}-${j}`} d={l.d} fill={`url(#${id(`torch${i}`)})`} />
+              )))}
+            </g>
+          )}
         </g>;
       })()}
       {/* Benang Ariadne: di atas kegelapan, supaya jejak yang sudah dilewati selalu bisa diikuti pulang. */}

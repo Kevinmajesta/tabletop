@@ -1,7 +1,9 @@
-import { newGame, gameAction, gameView, type Game } from './minigames.js';
+import { gameAction, gameView, type Game } from './minigames.js';
 import { seatSolution, seatRules, seatClue } from './seat-puzzle.js';
 import { ttsPilihanEntries } from './tts-pilihan.js';
-export type CoopState = { teams: string[][]; stage: number; cipherStage: number; seats: string[]; seatDone: boolean; finalDone: boolean; room?: 'chairs' | 'cipher' | 'spectator' | 'dm'; cipher?: string; fragments?: { name: string; text: string }[]; clues?: string[]; reward?: string; audio?: string; crossword?: Game; key?: { title: string; lines: string[] }[] };
+import { findWord, wordSearchView, type WordSearchState, type WordSearchView } from './word-search.js';
+import { newCoopWordSearch } from './coop-word-search.js';
+export type CoopState = { teams: string[][]; stage: number; cipherStage: number; seats: string[]; seatDone: boolean; finalDone: boolean; room?: 'chairs' | 'cipher' | 'spectator' | 'dm'; cipher?: string; fragments?: { name: string; text: string }[]; clues?: string[]; reward?: string; audio?: string; crossword?: Game; wordSearch?: WordSearchState | WordSearchView; wordProgress?: { found: number; total: number }; key?: { title: string; lines: string[] }[] };
 const names = ['ANI', 'BUDI', 'CITRA', 'DODI', 'EKA', 'FANI', 'GALIH', 'HANA', 'IWAN'];
 const first = seatRules.filter(rule => rule.room === 'morse').map(seatClue).join(' DAN ');
 const fragments = ['83', '26', '59', '14', '72', '38', '95', '47', '61'];
@@ -10,25 +12,29 @@ const fragmentOrder = [5, 2, 8, 0, 6, 3, 1, 7, 4];
 const normalize = (s: string) => s.toUpperCase().replace(/[^A-Z]/g, '');
 // Rekaman sandi Morse untuk tahap pertama (isinya = pesan `first`). Tim sandi hanya mendengar, tidak melihat titik-garis.
 const morseAudio = '/morsecode_1dpf49ajve28oha6tiot5lfjup.wav';
-// TTS membuka dua petunjuk kursi tambahan: yang pertama saat separuh TTS terjawab, yang kedua saat TTS selesai.
-// Sebelum terbuka, pemain melihat baris terkunci beserta syaratnya.
+// Kedua petunjuk kursi terbuka saat separuh dan seluruh jawaban ditemukan.
 const bonusRules = seatRules.filter(rule => rule.room === 'vigenere').map(seatClue);
-function bonusClues(crossword?: Game): string[] {
-  const total = crossword?.crosswordEntries?.length || 0;
-  const solved = crossword?.crosswordSolved?.length || 0;
+function bonusClues(coop: CoopState): string[] {
+  const puzzle = coop.wordSearch;
+  const total = puzzle?.clues.length ?? coop.crossword?.crosswordEntries?.length ?? 0;
+  const solved = puzzle?.found.length ?? coop.crossword?.crosswordSolved?.length ?? 0;
   const half = Math.ceil(total / 2);
   return bonusRules.map((clue, i) => {
     const need = i === 0 ? half : total;
-    return total && solved >= need ? clue : `🔒 Petunjuk tersembunyi: terbuka setelah ${i === 0 ? `${half} jawaban TTS terisi` : 'seluruh TTS selesai'} (${Math.min(solved, need)}/${need}).`;
+    return solved >= need ? clue : `🔒 Petunjuk tersembunyi: ${Math.min(solved, need)}/${need} ${coop.crossword ? 'jawaban TTS' : 'kata ditemukan'}.`;
   });
 }
 // Kunci jawaban lengkap, hanya dikirim ke GM.
 // Tim sandi: Morse lalu Transposisi. Petunjuk kursi yang dulu tersimpan di sandi Vigenère kini langsung dimiliki tim kursi.
-function answerKey(): { title: string; lines: string[] }[] {
+function answerKey(coop: CoopState): { title: string; lines: string[] }[] {
+  const puzzle = coop.wordSearch;
+  const puzzleKey = puzzle && 'solutions' in puzzle
+    ? { title: 'Cari Kata', lines: [...puzzle.solutions].sort((a, b) => a.id - b.id).map(({ id, word }) => `${id + 1}: ${word}`) }
+    : { title: 'Teka-teki silang', lines: ttsPilihanEntries.map(({ id, answer }) => `${id}: ${answer}`) };
   return [
-    { title: 'Teka-teki silang', lines: ttsPilihanEntries.map(e => `${e.id}: ${e.answer}`) },
+    puzzleKey,
     { title: 'Susunan kursi', lines: seatSolution.map((name, i) => `Kursi ${i + 1}: ${name}`) },
-    { title: 'Petunjuk dari TTS (1: separuh TTS, 2: TTS selesai)', lines: bonusRules },
+    { title: puzzle ? 'Petunjuk dari Cari Kata (5 dan 10 kata)' : 'Petunjuk dari TTS (separuh dan selesai)', lines: bonusRules },
     { title: 'Sandi 1 · Morse (audio)', lines: [first] },
     { title: 'Sandi 2 · Kode pintu (transposisi)', lines: [`${final} (pasangan angka dibaca sesuai urutan kursi 1–9)`] },
   ];
@@ -38,10 +44,12 @@ export function coopView(game: Game, playerId: string, dm: boolean): CoopState |
   if (!c) return undefined;
   const room = dm ? 'dm' : c.teams[0].includes(playerId) ? 'chairs' : c.teams[1].includes(playerId) ? 'cipher' : 'spectator';
   const view: CoopState = { teams: c.teams.map(t => [...t]), stage: c.stage, cipherStage: c.cipherStage, seats: [], seatDone: c.seatDone, finalDone: c.finalDone, room };
+  if (c.wordSearch) view.wordProgress = { found: c.wordSearch.found.length, total: c.wordSearch.clues.length };
   if (room === 'chairs' || dm) {
     view.seats = [...c.seats];
-    view.crossword = c.crossword && gameView(c.crossword, playerId, dm);
-    view.clues = ['Kursi 1 berada di atas meja. Nomor bertambah searah jarum jam dan berputar kembali dari 9 ke 1 (kursi 9 + 1 = kursi 1). "N kursi searah jarum jam dari X" artinya nomor kursi X ditambah N. "Terpisah N orang" artinya ada N orang di antara mereka lewat jalur terpendek, jadi jaraknya N + 1 langkah ke arah mana pun. Gabungkan petunjuk lokal dengan pesan tim sandi; satu orang tidak punya petunjuk dan mengisi kursi yang tersisa.', ...seatRules.filter(rule => rule.room === 'chairs').map(seatClue), ...bonusClues(c.crossword)];
+    if (c.wordSearch) view.wordSearch = wordSearchView(c.wordSearch);
+    if (c.crossword) view.crossword = gameView(c.crossword, playerId, dm);
+    view.clues = ['Kursi 1 berada di atas meja. Nomor bertambah searah jarum jam dan berputar kembali dari 9 ke 1 (kursi 9 + 1 = kursi 1). "N kursi searah jarum jam dari X" artinya nomor kursi X ditambah N. "Terpisah N orang" artinya ada N orang di antara mereka lewat jalur terpendek, jadi jaraknya N + 1 langkah ke arah mana pun. Gabungkan petunjuk lokal dengan pesan tim sandi; satu orang tidak punya petunjuk dan mengisi kursi yang tersisa.', ...seatRules.filter(rule => rule.room === 'chairs').map(seatClue), ...bonusClues(c)];
     if (c.seatDone) view.reward = 'Bacakan NAMA LENGKAP penghuni kursi 1 sampai 9 secara berurutan kepada tim sandi. Urutan ini menyusun sembilan pasangan angka menjadi kode pintu 18 digit.';
   }
   if (room === 'cipher' || dm) {
@@ -51,7 +59,7 @@ export function coopView(game: Game, playerId: string, dm: boolean): CoopState |
     view.clues = [...(dm ? view.clues || [] : []), ...(c.cipherStage > 0 ? [first] : [])];
     if (c.cipherStage > 1) view.clues.push(final);
   }
-  if (dm) view.key = answerKey();
+  if (dm) view.key = answerKey(c);
   return view;
 }
 export function coopAction(game: Game, playerId: string, dm: boolean, action: Record<string, unknown>): string | null {
@@ -70,11 +78,17 @@ export function coopAction(game: Game, playerId: string, dm: boolean, action: Re
   if (!c) return 'GM harus membagi dua tim terlebih dahulu.';
   if (action.type === 'start') {
     if (!dm || game.phase !== 'waiting') return fail;
-    c.crossword = newGame(game.tokenId + ':tts', 'ttspilihan'); gameAction(c.crossword, playerId, true, { type: 'start' });
+    c.wordSearch = newCoopWordSearch();
     game.phase = 'open'; game.round++; return null;
   }
   if (game.phase !== 'open') return fail;
   const chairs = dm || c.teams[0].includes(playerId), cipher = dm || c.teams[1].includes(playerId);
+  if (action.type === 'coop:word') {
+    const puzzle = c.wordSearch;
+    if (!chairs || action.round !== game.round || !puzzle || !('solutions' in puzzle)) return fail;
+    return findWord(puzzle, action.start, action.end);
+  }
+  // Ronde lama yang masih berjalan dapat menyelesaikan TTS yang disimpan.
   if (action.type === 'coop:crossword') {
     if (!chairs || !c.crossword) return fail;
     if (typeof action.cell === 'number') {
@@ -99,7 +113,10 @@ export function coopAction(game: Game, playerId: string, dm: boolean, action: Re
     c.seatDone = c.cipherStage >= 1 && seatSolution.every((name, i) => c.seats[i] === name); return null;
   }
   if (action.type === 'coop:final') {
-    if (!chairs || typeof action.answer !== 'string' || action.answer.length > 50 || c.cipherStage !== 2 || !c.seatDone || c.crossword?.phase !== 'finished') return 'Selesaikan TTS, kursi, dan sandi sebelum membuka pintu.';
+    const puzzleDone = c.wordSearch ? c.wordSearch.found.length === c.wordSearch.clues.length : c.crossword?.phase === 'finished';
+    if (!chairs || typeof action.answer !== 'string' || action.answer.length > 50 || c.cipherStage !== 2 || !c.seatDone || !puzzleDone) {
+      return `Selesaikan ${c.crossword ? 'TTS' : 'Cari Kata'}, kursi, dan sandi sebelum membuka pintu.`;
+    }
     if (action.answer.replace(/\s/g, '') !== final) return 'Kode pintu belum tepat.';
     c.finalDone = true; game.phase = 'finished'; game.result = playerId; return null;
   }

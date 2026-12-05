@@ -48,6 +48,7 @@ import "./start-templates/template-3.css"; // ganti ke template-1.css / template
 import DieIcon from "./DieIcon";
 import RollCard from "./RollCard";
 import RuleSearch from "./RuleSearch";
+import TokenVisionSettings from "./TokenVisionSettings";
 import TokenLibrary, { LIBRARY_DRAG, type LibraryItem } from "./TokenLibrary";
 import { RestControl, RestOverlay, type RestState } from "./RestScreen";
 import "./table-polish.css";
@@ -1974,6 +1975,7 @@ function App() {
                 };
                 const single = group.length < 2;
                 const named = !selectedToken.minigame && !selectedToken.prop && single;
+                const visionScene = isDM && named ? activeScene : undefined;
                 const baseName = selectedToken.name.replace(/\s+\d+$/, "");
                 const maxSize = selectedToken.prop ? 80 : 6;
                 const savable = !selectedToken.minigame && !selectedToken.prop && selectedToken.image && !(room?.library || []).some((item) => item.image === selectedToken.image && item.ownerId === selectedToken.ownerId);
@@ -2025,7 +2027,7 @@ function App() {
                           <Skull size={13} /> Dead
                         </button>
                       )}
-                      {isDM && (
+                      {isDM && !visionScene && (
                         <button type="button" className="tq-chip warn" disabled={!connected} aria-pressed={!!selectedToken.hidden} title={selectedToken.hidden ? "Tersembunyi dari pemain. Klik untuk memunculkan." : "Terlihat pemain. Klik untuk menyembunyikan."} onClick={() => send({ hidden: !selectedToken.hidden }, "Status tampil token gagal diperbarui.", group.length > 1 ? group : [selectedToken.id])}>
                           {selectedToken.hidden ? <EyeOff size={13} /> : <Eye size={13} />} {selectedToken.hidden ? "Tersembunyi" : "Terlihat"}
                         </button>
@@ -2064,6 +2066,13 @@ function App() {
                         </button>
                       )}
                     </div>
+                  )}
+                  {visionScene && (
+                    <section className="tq-vision" aria-label="Khusus DM">
+                      <h3>Khusus DM</h3>
+                      <TokenVisionSettings token={selectedToken} unit={visionScene.grid.unit} disabled={!connected}
+                        onChange={(patch) => send(patch, "Pengaturan pandangan atau cahaya gagal disimpan.")} />
+                    </section>
                   )}
                   {!selectedToken.minigame && single && (
                     <div className="tq-image">

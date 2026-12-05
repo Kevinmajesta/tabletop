@@ -1,0 +1,120 @@
+.minigame-dialog:not(.coop-dialog):has(.word-search) {
+  width: min(1050px, calc(100vw - 32px));
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  background: #181d20;
+  border-color: #70614d;
+}
+
+.word-search { --ink: #eee4d0; --gold: #dfbb80; margin: 14px 0 8px; color: var(--ink); }
+
+.word-search-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 12px;
+}
+.word-search-heading p { max-width: 67ch; margin: 0; color: #c5beb0; font-size: 13px; line-height: 1.5; }
+.word-search-heading-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.word-search-heading-actions > strong { flex: none; padding: 6px 11px; border: 1px solid #dfbb8060; border-radius: 6px; background: #dfbb8010; color: #f1d1a0; font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.word-search-layout { display: grid; grid-template-columns: minmax(0, 570px) minmax(205px, 1fr); gap: 14px; align-items: stretch; }
+.word-search-board-wrap { align-self: start; padding: 7px; border: 1px solid #8d7757; border-radius: 8px; background: #ad9b7b; }
+.word-search-board { display: grid; gap: 2px; padding: 2px; background: #ac9a7b; border-radius: 4px; touch-action: none; user-select: none; }
+.minigame-dialog .word-search-board button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  aspect-ratio: 1;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: #f2e7cd;
+  color: #27231d;
+  font: 700 clamp(10px, 1.35vw, 17px)/1 ui-monospace, Consolas, monospace;
+}
+.minigame-dialog .word-search-board button[aria-disabled="true"] { cursor: default; }
+.minigame-dialog .word-search-board button[data-found="0"] { background: #bcd9cb; }
+.minigame-dialog .word-search-board button[data-found="1"] { background: #dfcfe8; }
+.minigame-dialog .word-search-board button[data-found="2"] { background: #b9d9e8; }
+.minigame-dialog .word-search-board button[data-found="3"] { background: #efc7ae; }
+.minigame-dialog .word-search-board button[data-preview], .minigame-dialog .word-search-board button[aria-disabled="false"]:hover {
+  border-color: #654213;
+  box-shadow: inset 0 0 0 1px #654213;
+  background: #f1c470;
+}
+.minigame-dialog .word-search-board button:focus-visible {
+  outline: 2px solid #402d19;
+  outline-offset: -3px;
+}
+
+.word-search-clues { min-height: 0; max-height: 570px; overflow: auto; padding: 12px; border: 1px solid #ffffff22; border-radius: 8px; background: #14191b; scrollbar-color: #887758 transparent; }
+.word-search-clues h3 { margin: 0 0 8px; color: var(--gold); font: 700 20px Georgia, serif; }
+.word-search-clues ol { list-style: decimal-leading-zero; padding-left: 26px; margin: 0; }
+.word-search-clues li { padding: 7px 0 7px 2px; border-top: 1px solid #ffffff15; font-size: 13px; line-height: 1.35; }
+.word-search-clues li::marker { color: #bdad94; font: 600 11px ui-monospace, monospace; }
+.word-search-clues li small { display: block; margin-top: 4px; color: #b3aa9a; font-size: 11px; }
+.word-search-clues li strong { display: flex; width: fit-content; align-items: center; gap: 4px; margin-top: 4px; color: #c5e0d1; font-size: 12px; letter-spacing: .035em; }
+.word-search-clues li[data-solved] > span { color: #a6ad9f; }
+
+.word-search-feedback { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 6px; min-height: 28px; }
+.word-search-feedback span { color: #ffc5a6; font-size: 13px; }
+.word-search-feedback strong { color: #c5e0d1; }
+.minigame-dialog .word-search-feedback button { min-height: 28px; padding: 4px 8px; border-radius: 5px; background: transparent; border-color: #dfbb8060; color: var(--gold); font-size: 12px; }
+
+.word-search-peers { display: flex; flex-wrap: wrap; gap: 6px; }
+.word-search-peers span { padding: 3px 7px; border-radius: 4px; background: var(--peer-color); color: #172129; font-size: 11px; font-weight: 700; }
+.word-search-peers span[data-tone="0"], .word-search-board button[data-peer-line="0"], .word-search-board button[data-peer-cursor="0"] { --peer-color: #68beeb; }
+.word-search-peers span[data-tone="1"], .word-search-board button[data-peer-line="1"], .word-search-board button[data-peer-cursor="1"] { --peer-color: #de90c0; }
+.word-search-peers span[data-tone="2"], .word-search-board button[data-peer-line="2"], .word-search-board button[data-peer-cursor="2"] { --peer-color: #8fcd80; }
+.minigame-dialog .word-search-board button[data-peer-line]:not([data-preview]) {
+  background-image: linear-gradient(color-mix(in srgb, var(--peer-color) 48%, transparent) 0 0);
+}
+.minigame-dialog .word-search-board button[data-peer-cursor] { outline: 2px solid color-mix(in srgb, var(--peer-color) 65%, #162732); outline-offset: -2px; }
+
+.minigame-dialog .word-search-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid #dfbb8075;
+  border-radius: 6px;
+  background: #202727;
+  color: #f1d1a0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.minigame-dialog .word-search-size:hover { border-color: var(--gold); background: #dfbb8018; }
+
+.minigame-dialog:has(.word-search[data-expanded="true"]) {
+  width: min(1440px, calc(100vw - 20px));
+  height: calc(100dvh - 20px);
+  max-height: calc(100dvh - 20px);
+  padding: 15px 20px;
+}
+.minigame-dialog:has(.word-search[data-expanded="true"]) > p,
+.minigame-dialog:has(.word-search[data-expanded="true"]) > .minigame-actions,
+.coop-dialog:has(.word-search[data-expanded="true"]) .coop-banner,
+.coop-dialog:has(.word-search[data-expanded="true"]) .coop-tabs,
+.coop-dialog:has(.word-search[data-expanded="true"]) .coop-word-panel > .coop-tts-note { display: none; }
+.coop-dialog .coop-workspace:has(.word-search[data-expanded="true"]) { margin-top: 10px; }
+.word-search[data-expanded="true"] {
+  --expanded-board-width: clamp(300px, calc(100dvh - 148px), 740px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+}
+.minigame-dialog .word-search[data-expanded="true"] .word-search-heading { margin-bottom: 8px; }
+.word-search[data-expanded="true"] .word-search-feedback { min-height: 0; max-width: 230px; justify-content: flex-end; margin-bottom: 8px; }
+.minigame-dialog .word-search[data-expanded="true"] .word-search-layout {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, min(var(--expanded-board-width), 72%)) minmax(220px, 1fr);
+}
+.minigame-dialog .word-search[data-expanded="true"] .word-search-clues { max-height: var(--expanded-board-width); }
+.minigame-dialog .word-search[data-expanded="true"] .word-search-board button {
+  font-size: clamp(14px, 2.1dvh, 23px);
+}

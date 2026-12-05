@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { Game } from '../server/minigames';
-import { gameCatalog, fixedPlayers } from '../server/game-catalog';
+import { gameCatalog, fixedPlayers, isOpenParty } from '../server/game-catalog';
 import './minigames.css';
 import Crossword from './Crossword';
+import WordSearch from './WordSearch';
 import CoopPuzzle from './CoopPuzzle';
 import WallClock from './WallClock';
 import RelicScale from './RelicScale';
@@ -83,7 +84,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
     if (game?.tokenId === target.tokenId) onClose();
   }
   const disabled = !connected || busy;
-  const openParty = (game?.kind === 'crossword' || game?.kind === 'ttspilihan') || game?.kind === 'seating' || game?.kind === 'wallclock' || game?.kind === 'relicscale' || game?.kind === 'journal' || game?.kind === 'cryptex' || game?.kind === 'whodunit' || game?.kind === 'lockpick' || game?.kind === 'tavern' || game?.kind === 'alchemy' || game?.kind === 'potion' || game?.kind === 'compass' || game?.kind === 'runes' || game?.kind === 'shift' || game?.kind === 'jigsaw';
+  const openParty = isOpenParty(game?.kind);
   const name = (id: string) => members.find(member => member.id === id)?.name || 'Pemain';
   return <section className="minigames">{dm && <details ref={tokenMenu}>
       <summary>Minigame{games.length ? ` · ${games.length} di peta` : ''}</summary>
@@ -111,9 +112,9 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
     </details>}
     {game && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup permainan">Tutup</button></header>
-      <p>Ronde {game.round} · {({ waiting: 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
+      <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
       {!connected && <p role="status">Koneksi terputus. Menunggu sambungan kembali.</p>}
-      <ul className="minigame-scores">{game.players.map(id => <li key={id}>{name(id)} · {game.scores[id]} poin {game.choices[id] ? '· pilihan terkunci' : ''}</li>)}</ul>
+      {game.kind !== 'cooprooms' && <ul className="minigame-scores">{game.players.map(id => <li key={id}>{name(id)} · {game.scores[id]} poin {game.choices[id] ? '· pilihan terkunci' : ''}</li>)}</ul>}
       {!openParty && !game.players.length && <p>Menunggu GM deklarasikan peserta.</p>}
       {!openParty && !dm && !game.players.includes(playerId) && <p>Kamu penonton. Aksi permainan hanya untuk peserta yang dipilih GM.</p>}
       {game.phase === 'waiting' && <div className="minigame-actions">
@@ -142,7 +143,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
       {game.kind === 'cryptex' && <Cryptex key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} dm={dm} />}
       {game.kind === 'relicscale' && <RelicScale key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
       {game.kind === 'wallclock' && <WallClock key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
-      {game.kind === 'cooprooms' && <CoopPuzzle game={game} disabled={disabled} send={send} dm={dm} members={members} />}
+      {game.kind === 'cooprooms' && <CoopPuzzle game={game} disabled={disabled} error={error} send={send} dm={dm} members={members} socket={socket} />}
       {game.kind === 'quickmath' && <QuickMath key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} dm={dm} name={name} />}
       {game.kind === 'drawing' && <>
         <p>Player 1 menggambar. Player 2 menebak. Tiga ronde: hewan, makanan, lalu buah.</p>
@@ -156,6 +157,10 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
         </>}
         {game.phase === 'finished' && <p role="status">Tiga ronde selesai. {name(game.players[1])} mendapat {game.scores[game.players[1]]} poin.</p>}
       </>}
+      {game.kind === 'wordsearch' && game.wordSearch && game.phase !== 'waiting' && (
+        <WordSearch key={game.tokenId + ':' + game.round} puzzle={game.wordSearch} round={game.round}
+          finished={game.phase === 'finished'} disabled={disabled} error={error} send={send} />
+      )}
       {(game.kind === 'crossword' || game.kind === 'ttspilihan') && game.phase !== 'waiting' && <Crossword key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
       {game.kind === 'seating' && <>
         <p>Susun sembilan orang mengelilingi meja. Jendela A dan B menjadi patokan. Semua pemain boleh mengubah kursi.</p>
@@ -217,7 +222,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
         {dm && game.phase !== 'waiting' && <button disabled={disabled} onClick={() => send({ type: 'reset' })}>{game.phase === 'finished' ? 'Siapkan ronde berikutnya' : 'Batalkan ronde'}</button>}
         {dm && <button className="remove-action" disabled={disabled} onClick={() => remove(game)}>Hapus token dari map</button>}
       </div>
-      {busy && <p role="status">Mengirim aksi…</p>}{error && <p role="alert" className="minigame-error">{error}</p>}
+      {busy && <p role="status">Mengirim aksi…</p>}{error && game.kind !== "cooprooms" && !(game.kind === "wordsearch" && game.wordSearch) && <p role="alert" className="minigame-error">{error}</p>}
     </dialog>}
   </section>;
 }

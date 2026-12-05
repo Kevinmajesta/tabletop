@@ -16,9 +16,8 @@
   color: var(--ink);
 }
 .minigame-dialog.coop-dialog > header h2 { font-family: var(--serif); font-weight: 400; letter-spacing: .01em; color: #f1e6c8; }
-/* Saat ronde berjalan, daftar poin dan status umum tidak berguna di game kerja sama. Banner ruangan menggantikannya. */
-.coop-dialog:has(.coop-workspace) > p,
-.coop-dialog:has(.coop-workspace) .minigame-scores { display: none; }
+/* Saat ronde berjalan, banner ruangan menggantikan status umum. */
+.coop-dialog:has(.coop-workspace) > p { display: none; }
 
 .coop-kicker { font-size: 11px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--brass); }
 .coop-workspace { --accent: var(--brass); display: flex; flex-direction: column; gap: 18px; margin-top: 16px; }
@@ -361,3 +360,17 @@
 .coop-morse-audio small[role=alert] { grid-column: 1 / -1; color: #ffb7aa; }
 .coop-morse-audio small { color: #9fa9a4; font-size: 11px; }
 .coop-tts-note { margin: 0 0 12px; color: #9fa9a4; font-size: 12px; }
+
+.coop-dialog .coop-word-columns { grid-template-columns: minmax(0, 1fr); }
+.coop-word-panel { gap: 6px; }
+.coop-word-panel .coop-tts-note { margin: 0; }
+.coop-word-panel .word-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; margin: 0; }
+.coop-word-panel .word-search-heading { margin-bottom: 8px; }
+.coop-word-panel .word-search-feedback { justify-content: flex-end; max-width: 230px; min-height: 0; margin-bottom: 8px; }
+.coop-word-panel .word-search-layout {
+  grid-column: 1 / -1;
+  --coop-board-width: clamp(300px, calc(min(760px, 100dvh - 32px) - 380px), 390px);
+  grid-template-columns: minmax(0, var(--coop-board-width)) minmax(220px, 1fr);
+}
+.coop-word-panel .word-search-clues { max-height: var(--coop-board-width); }
+.coop-word-panel .word-search-board button { font-size: 13px; }

@@ -75,9 +75,11 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Server } from "socket.io";
+import type { CoopWordPeerPointer, WordSearchPointer } from "./word-search-grid.js";
 import {
   gameKinds,
   gameCatalog,
+  isOpenParty,
   newGame,
   gameView,
   gameAction,
@@ -2097,6 +2099,47 @@ io.on("connection", (socket) => {
         });
       }
   });
+  // Penunjuk Cari Kata hanya diteruskan ke peserta Ruang Kursi dan DM.
+  let lastCoopPointer = 0;
+  let activeCoopPointer = "";
+  socket.on("coop:word-pointer", (payload: unknown) => {
+    const room = rooms[socket.data.roomId];
+    if (!room || !payload || typeof payload !== "object") return;
+    const { tokenId, round, pointer } = payload as Record<string, unknown>;
+    if (typeof tokenId !== "string" || typeof round !== "number") return;
+    const pointerKey = tokenId + ":" + round;
+    const now = Date.now();
+    if (pointer === null ? activeCoopPointer !== pointerKey : now - lastCoopPointer < 35) return;
+
+    const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
+    const game = room.minigames?.find((item) => item.tokenId === tokenId && item.kind === "cooprooms");
+    const puzzle = game?.coop?.wordSearch;
+    if (!game || game.phase !== "open" || game.round !== round || !puzzle ||
+      !scene.tokens.some((token) => token.id === tokenId)) return;
+    const chairs = game.coop?.teams[0] || [];
+    const playerId = socket.data.playerId;
+    const member = room.members[playerId];
+    if (!member || (!socket.data.isDM && !chairs.includes(playerId))) return;
+
+    let selection: WordSearchPointer | null = null;
+    if (pointer !== null) {
+      if (!pointer || typeof pointer !== "object") return;
+      const { anchor, cell } = pointer as Record<string, unknown>;
+      const validCell = (value: unknown): value is number =>
+        typeof value === "number" && Number.isInteger(value) && value >= 0 && value < puzzle.size ** 2;
+      if (!validCell(cell) || (anchor !== null && !validCell(anchor))) return;
+      selection = { anchor, cell };
+    }
+    activeCoopPointer = selection ? pointerKey : "";
+    lastCoopPointer = now;
+    const message: CoopWordPeerPointer = { tokenId, round, playerId, name: member.name, pointer: selection };
+    for (const peer of io.sockets.sockets.values()) {
+      if (peer.data.roomId !== room.id || peer.data.playerId === playerId ||
+        (!peer.data.isDM && !chairs.includes(peer.data.playerId)) || !inScene(room, peer, scene)) continue;
+      if (selection) peer.volatile.emit("coop:word-pointer", message);
+      else peer.emit("coop:word-pointer", message);
+    }
+  });
   // Posisi keping jigsaw yang sedang diseret, diteruskan ke pemain lain supaya gerakannya terlihat halus.
   // Tidak disimpan: posisi akhir tetap lewat aksi jigsaw:drop.
   socket.on("jigsaw:drag", (payload: unknown) => {
@@ -2432,23 +2475,7 @@ io.on("connection", (socket) => {
             error = declareGame(game, party);
           }
         } else {
-          const openParty =
-            game.kind === "crossword" ||
-            game.kind === "ttspilihan" ||
-            game.kind === "seating" ||
-            game.kind === "wallclock" ||
-            game.kind === "relicscale" ||
-            game.kind === "journal" ||
-            game.kind === "cryptex" ||
-            game.kind === "whodunit" ||
-            game.kind === "lockpick" ||
-            game.kind === "tavern" ||
-            game.kind === "alchemy" ||
-            game.kind === "potion" ||
-            game.kind === "compass" ||
-            game.kind === "runes" ||
-            game.kind === "shift" ||
-            game.kind === "jigsaw";
+          const openParty = isOpenParty(game.kind);
           if (
             ["join", "leave", "remove-player"].includes(action.type) ||
             (action.type === "start" && !game.declaration && !openParty)

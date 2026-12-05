@@ -4,6 +4,7 @@ import ActionEconomy, { Requirement } from "./ActionEconomy";
 import SpellBook from "./SpellBook";
 import OptionPicker from "./OptionPicker";
 import CurrencyWallet from "./CurrencyWallet";
+import CharacterFeatures from "./CharacterFeatures";
 import { choiceLabel } from "./character-labels";
 import "./species-guide.css";
 import { speciesSource, speciesForSource, selectSpecies } from "../server/catalog/motm";
@@ -576,7 +577,6 @@ export default function Characters({
     window.addEventListener("pointerup", up);
   };
   const [speciesBook, setSpeciesBook] = useState("phb-2024");
-  const [search, setSearch] = useState("");
   const [open, setOpen] = useState(initialOpen),
     [build, setBuild] = useState<BuildInput | null>(null),
     [step, setStep] = useState(0),
@@ -778,7 +778,30 @@ export default function Characters({
       | undefined;
     if (!k) return null;
     const features = (catalog.features as { index: string; name: string; level?: number; desc?: string[] }[]).filter((f) => f.index.startsWith(`xphb:${id}:`));
-    const level = id === build?.classId ? build?.level || 1 : 1;
+    const level = build?.level || 1;
+    const progression = Array.from({ length: 20 }, (_, index) => ({
+      level: index + 1,
+      features: features.filter((feature) => feature.level === index + 1),
+    })).filter((row) => row.features.length);
+    const active = progression.filter((row) => row.level <= level);
+    const later = progression.filter((row) => row.level > level);
+    const renderLevels = (rows: typeof progression) => (
+      <ol className="builder-progression">
+        {rows.map(({ level: rowLevel, features: rowFeatures }) => (
+          <li key={rowLevel} className={rowLevel <= level ? "reached" : ""}>
+            <details>
+              <summary><b>Lv {rowLevel}</b> {rowFeatures.map((feature) => feature.name).join(" · ")}</summary>
+              {rowFeatures.map((feature) => (
+                <div key={feature.index}>
+                  <h5>{feature.name}</h5>
+                  <p className="builder-text">{feature.desc?.join("\n")}</p>
+                </div>
+              ))}
+            </details>
+          </li>
+        ))}
+      </ol>
+    );
     return (
       <>
         <dl className="builder-facts">
@@ -788,26 +811,13 @@ export default function Characters({
           <div><dt>Skill</dt><dd>{k.proficiency_choices?.[0]?.desc || "—"}</dd></div>
         </dl>
         {!!k.proficiencies?.length && <p className="builder-muted">Proficiency: {k.proficiencies.map((p) => p.name).join(", ")}</p>}
-        <h4>Progresi class</h4>
-        <ol className="builder-progression">
-          {Array.from({ length: 20 }, (_, i) => i + 1).map((lv) => {
-            const rows = features.filter((f) => f.level === lv);
-            if (!rows.length) return null;
-            return (
-              <li key={lv} className={lv <= level ? "reached" : ""}>
-                <details>
-                  <summary><b>Lv {lv}</b> {rows.map((f) => f.name).join(" · ")}</summary>
-                  {rows.map((f) => (
-                    <div key={f.index}>
-                      <h5>{f.name}</h5>
-                      <p className="builder-text">{f.desc?.join("\n")}</p>
-                    </div>
-                  ))}
-                </details>
-              </li>
-            );
-          })}
-        </ol>
+        {!!active.length && <><h4>Fitur sampai level {level}</h4>{renderLevels(active)}</>}
+        {!!later.length && (
+          <details className="class-progression-more">
+            <summary>Progresi level berikutnya</summary>
+            {renderLevels(later)}
+          </details>
+        )}
       </>
     );
   }
@@ -1157,36 +1167,35 @@ export default function Characters({
                 <div className="builder-scroll">
                 {step === 0 && (
                   <div className="builder-step">
-                    <div className="builder-intro">
-                      <p>Pilih class dari daftar, baca progresinya, lalu tekan <b>Pilih</b>. Pilihan class (skill, expertise, fighting style, dll.) muncul di bawah.</p>
-                      <label className="builder-level">
-                        Level karakter
-                        <select
-                          value={build.level || 1}
-                          onChange={(e) =>
-                            setBuild({
-                              ...build,
-                              level: Number(e.target.value),
-                              subclassId: Number(e.target.value) < 3 ? "" : build.subclassId,
-                              asi: Number(e.target.value) < 4 ? {} : build.asi,
-                              cantrips: [],
-                              spells: [],
-                              prepared: [],
-                            })
-                          }
-                        >
-                          {Array.from({ length: 20 }, (_, index) => index + 1).map((level) => (
-                            <option key={level} value={level}>{level}</option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
                     <OptionPicker
                       label="Class"
+                      toolbar={
+                        <label className="option-picker-filter">
+                          Level karakter
+                          <select
+                            value={build.level || 1}
+                            onChange={(e) =>
+                              setBuild({
+                                ...build,
+                                level: Number(e.target.value),
+                                subclassId: Number(e.target.value) < 3 ? "" : build.subclassId,
+                                asi: Number(e.target.value) < 4 ? {} : build.asi,
+                                cantrips: [],
+                                spells: [],
+                                prepared: [],
+                              })
+                            }
+                          >
+                            {Array.from({ length: 20 }, (_, index) => index + 1).map((level) => (
+                              <option key={level} value={level}>{level}</option>
+                            ))}
+                          </select>
+                        </label>
+                      }
                       items={catalog.classes.map((c) => ({
                         id: c.index,
                         name: c.name,
-                        sub: `d${c.hit_die} · ${(c as { primary_ability?: { desc?: string } }).primary_ability?.desc || ""}`,
+                        sub: [`Hit die d${c.hit_die}`, (c as { primary_ability?: { desc?: string } }).primary_ability?.desc].filter(Boolean).join(" · "),
                       }))}
                       selected={build.classId}
                       onSelect={(id) =>
@@ -1210,6 +1219,7 @@ export default function Characters({
                       <section className="builder-section">
                         <h3 id="character-choice-subclass" tabIndex={-1}>Subclass</h3>
                         <OptionPicker
+                          key={build.classId}
                           label="Subclass"
                           searchable={false}
                           items={catalog.subclasses
@@ -1227,9 +1237,6 @@ export default function Characters({
                 )}
                 {step === 1 && (
                   <div className="builder-step">
-                    <div className="builder-intro">
-                      <p>Background memberi bonus ability, origin feat, skill, tool, dan equipment. Bonus ability diatur di langkah Ability Scores.</p>
-                    </div>
                     <OptionPicker
                       label="Background"
                       items={catalog.backgrounds
@@ -1258,11 +1265,11 @@ export default function Characters({
                               <div><dt>Tool</dt><dd>{(/^Choose/.test(info.tool) ? b.toolsText : info.tool) || b.toolsText || "—"}</dd></div>
                             </dl>
                             <p className="builder-muted">Bonus ability dari background dibagikan ke tiga ability di atas (+2/+1 atau +1/+1/+1) pada langkah Ability Scores.</p>
-                            {feat && (
-                              <>
-                                <h4>Origin feat: {feat}</h4>
+                            {feat && b.featureDesc && (
+                              <details className="subclass-lore">
+                                <summary>Aturan {feat}</summary>
                                 <p className="builder-text">{b.featureDesc}</p>
-                              </>
+                              </details>
                             )}
                             {(info.equipment.length > 0 || b.equipmentText) && (
                               <>
@@ -1308,8 +1315,9 @@ export default function Characters({
                   <div className="builder-step">
                     <OptionPicker
                       label="Species"
+                      scope={speciesBook}
                       toolbar={
-                        <label className="option-picker-book">
+                        <label className="option-picker-filter">
                           Buku
                           <select value={speciesBook} onChange={(e) => setSpeciesBook(e.target.value)}>
                             <option value="phb-2024">Player’s Handbook 2024</option>
@@ -1319,17 +1327,18 @@ export default function Characters({
                       }
                       items={speciesForSource(catalog, speciesBook).map((r) => ({
                         id: r.index,
-                        name: r.name,
-                        sub: `${(r as { size?: string }).size || ""} · ${(r as { speed?: number }).speed || 30} ft`,
+                        name: r.name.replace(/ \(MotM 2022\)$/, ""),
+                        sub: [(r as { size?: string }).size, `${(r as { speed?: number }).speed || 30} ft`].filter(Boolean).join(" · "),
                       }))}
-                      selected={speciesSource(build.race) === speciesBook ? build.race : ""}
+                      selected={build.race}
+                      selectedName={catalog.races.find((race) => race.index === build.race)?.name}
                       onSelect={(id) => setBuild(selectSpecies(build, id, catalog))}
                       onClear={() => setBuild({ ...build, race: "", subrace: "", choices: keepChoices(build.choices, (key) => /^(race\.|subrace\.|human\.|trait\.|motm\.)/.test(key)) })}
                       detail={(id) =>
                         id === build.race ? (
-                          <SpeciesCard build={build} sheet={preview || undefined} />
+                          <SpeciesCard build={build} sheet={preview || undefined} embedded />
                         ) : (
-                          <SpeciesCard build={selectSpecies(build, id, catalog)} eyebrow="PRATINJAU SPECIES" />
+                          <SpeciesCard build={selectSpecies(build, id, catalog)} embedded />
                         )
                       }
                     />
@@ -1951,7 +1960,11 @@ export default function Characters({
                     ["resources", "Rest & Resource", Moon, 0],
                     ["notes", "Notes", NotebookPen, 0],
                   ] as const).map(([id, label, Icon, count]) => (
-                    <button key={id} aria-pressed={sheetTab === id} onClick={() => setSheetTab(id)}>
+                    <button key={id} aria-pressed={sheetTab === id} onClick={(event) => {
+                      const navigation = event.currentTarget.closest("nav");
+                      setSheetTab(id);
+                      if (id === "features") requestAnimationFrame(() => navigation?.scrollIntoView({ block: "start" }));
+                    }}>
                       <Icon size={16} aria-hidden="true" />
                       <span>{label}</span>
                       {count > 0 && <b className="sheet-tab-count">{count}</b>}
@@ -2269,40 +2282,13 @@ export default function Characters({
                   hidden={sheetTab !== "features"}
                   className="sheet-section"
                 >
-                  <h3>Fitur class, species & background</h3>
-                  <label>
-                    Cari fitur
-                    <input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Nama atau deskripsi fitur"
-                    />
-                  </label>
-                  {character.sheet.features
-                    .filter((f) =>
-                      `${f.name} ${f.desc.join(" ")}`
-                        .toLowerCase()
-                        .includes(search.toLowerCase()),
-                    )
-                    .map((f, i) => (
-                      <div className="shareable-feature" key={i}>
-                        <details>
-                          <summary>{f.name} <ActionEconomy description={f.desc.join(" ")} /></summary>
-                          <p>{f.desc.join("\n")}</p>
-                        </details>
-                        <button
-                          type="button"
-                          title="Kirim penjelasan ke chat"
-                          aria-label={`Kirim penjelasan ${f.name} ke chat`}
-                          disabled={!connected}
-                          onClick={() =>
-                            sendToChat(`📜 ${f.name}`, f.desc.join("\n"))
-                          }
-                        >
-                          ↗
-                        </button>
-                      </div>
-                    ))}
+                  <CharacterFeatures
+                    key={character.id}
+                    features={character.sheet.features}
+                    connected={connected}
+                    shortcuts={<EffectSwitches character={character} disabled={!connected || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} />}
+                    onShare={(feature) => sendToChat("📜 " + feature.name, feature.desc.join("\n"))}
+                  />
                 </section>
                 <section
                   hidden={sheetTab !== "notes"}

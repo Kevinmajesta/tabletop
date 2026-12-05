@@ -1,7 +1,8 @@
-import { gameCatalog, fixedPlayers, type GameKind } from './game-catalog.js';
-export { gameCatalog, gameKinds, fixedPlayers } from './game-catalog.js';
+import { gameCatalog, fixedPlayers, isOpenParty, type GameKind } from './game-catalog.js';
+export { gameCatalog, gameKinds, fixedPlayers, isOpenParty } from './game-catalog.js';
 export type { GameKind } from './game-catalog.js';
 import { ttsPilihanEntries } from './tts-pilihan.js';
+import { findWord, newWordSearch, wordSearchView, type WordSearchState, type WordSearchView } from './word-search.js';
 import { coopAction, coopView, type CoopState } from './coop-rooms.js';
 import { newScale, weigh, scaleView, scaleRelics, type ScaleState } from './relic-scale.js';
 import { newJournal, checkJournal, journalView, type JournalState } from './torn-journal.js';
@@ -100,6 +101,7 @@ export type Game = {
   wires?: string[];
   bombModules?: BombModule[];
   cipherLayers?: CipherLayer[]; cipherStage?: number;
+  wordSearch?: WordSearchState | WordSearchView;
   crosswordColumns?: number; crosswordEntries?: CrosswordEntry[]; crosswordSolved?: string[]; crosswordLetters?: string[];
   clockTimes?: string[];
   seatingNames?: string[]; seatingSeats?: string[]; seatingClues?: string[]; seatingSolution?: string[];
@@ -116,8 +118,11 @@ export function closeMemoryMismatch(game: Game, now = Date.now()) {
   return true;
 }
 export function gameView(game: Game, playerId: string, dm: boolean): Game {
-  const { coop, scale, journal, cryptex, whodunit, lock, tiles, answer, memoryBoard, memoryOpen, wires, bombModules, cipherLayers: layers, crosswordEntries: entries, seatingSolution, drawingChoices, drawingWord, ...view } = game;
+  const { coop, scale, journal, cryptex, whodunit, lock, tiles, answer, memoryBoard, memoryOpen, wires, bombModules, cipherLayers: layers, crosswordEntries: entries, wordSearch, seatingSolution, drawingChoices, drawingWord, ...view } = game;
   if (game.kind === 'cooprooms') return { ...view, coop: coopView(game, playerId, dm) };
+  if (game.kind === 'wordsearch') {
+    return { ...view, ...(wordSearch && game.phase !== 'waiting' ? { wordSearch: wordSearchView(wordSearch) } : {}) };
+  }
   if (game.kind === 'wirehack') { const { wirehack, ...rest } = view as Game; return { ...rest, ...(wirehack && game.phase !== 'waiting' ? { wirehack: wireView(wirehack, dm, game.phase === 'finished') } : {}) } as Game; }
   // Ruang Cermin Cahaya tidak punya rahasia: semua pemain melihat ruangan yang sama.
   if (game.kind === 'quiz') { const { quiz, ...rest } = view as Game; return { ...rest, ...(quiz && game.phase !== 'waiting' ? { quiz: quizView(quiz, dm, game.phase === 'finished') } : {}) } as Game; }
@@ -216,11 +221,12 @@ export function gameAction(game: Game, playerId: string, dm: boolean, action: Re
     game.players = game.players.filter(id => id !== action.playerId);
   } else if (action.type === 'reset') {
     if (!dm) return 'Hanya GM boleh mengatur ronde.';
+    delete game.wordSearch;
     Object.assign(game, { phase: 'waiting', choices: {}, result: '', board: Array(boardSize(game.kind)).fill(''), turn: 0, moveHistory: [], memoryOpen: [], memoryPairs: 0 });
     delete game.question; delete game.answer; delete game.memoryBoard; delete game.memoryCloseAt; delete game.wires; delete game.bombModules; delete game.cipherLayers; delete game.cipherStage; delete game.crosswordEntries; delete game.crosswordSolved; delete game.crosswordLetters; delete game.clockTimes; delete game.seatingNames; delete game.seatingSeats; delete game.seatingClues; delete game.seatingSolution; delete game.scale; delete game.journal; delete game.cryptex; delete game.whodunit; delete game.lock; delete game.tiles; delete game.drawingRound; delete game.drawingChoices; delete game.drawingWord; delete game.drawingStrokes;
   } else if (action.type === 'start') {
     if (!dm) return 'Hanya GM boleh memulai ronde.';
-    const openParty = (game.kind === 'crossword' || game.kind === 'ttspilihan') || game.kind === 'seating' || game.kind === 'wallclock' || game.kind === 'relicscale' || game.kind === 'journal' || game.kind === 'cryptex' || game.kind === 'whodunit' || game.kind === 'lockpick' || game.kind === 'tavern' || game.kind === 'alchemy' || game.kind === 'potion' || game.kind === 'compass' || game.kind === 'runes' || game.kind === 'shift' || game.kind === 'jigsaw';
+    const openParty = isOpenParty(game.kind);
     if (game.phase !== 'waiting' || (!openParty && game.players.length < (gameCatalog[game.kind].mode === 'duel' ? 2 : 1))) return 'Peserta belum cukup atau ronde belum direset.';
     if (game.kind === 'wallclock') {
       game.clockTimes = ['12:00', '12:00', '12:00'];
@@ -229,6 +235,11 @@ export function gameAction(game: Game, playerId: string, dm: boolean, action: Re
       game.drawingChoices = [...drawingWords[0]];
       game.drawingStrokes = [];
       delete game.drawingWord;
+    } else if (game.kind === 'wordsearch') {
+      if (!randomInt) return 'Pembuat acak tidak tersedia.';
+      const puzzle = newWordSearch(randomInt);
+      if (!puzzle) return 'Papan Cari Kata belum berhasil disusun. Coba mulai lagi.';
+      game.wordSearch = puzzle;
     } else if ((game.kind === 'crossword' || game.kind === 'ttspilihan')) {
       game.crosswordColumns = game.kind === 'ttspilihan' ? 15 : 5;
       game.crosswordEntries = (game.kind === 'ttspilihan' ? ttsPilihanEntries : crosswordEntries).map(entry => ({ ...entry, cells: [...entry.cells] }));
@@ -336,6 +347,15 @@ export function gameAction(game: Game, playerId: string, dm: boolean, action: Re
       game.memoryPairs = 0;
     }
     game.round++; game.phase = 'open';
+  } else if (action.type === 'wordsearch:find') {
+    const puzzle = game.wordSearch;
+    if (game.kind !== 'wordsearch' || game.phase !== 'open' || action.round !== game.round || !puzzle || !('solutions' in puzzle)) return fail;
+    const error = findWord(puzzle, action.start, action.end);
+    if (error) return error;
+    if (puzzle.found.length === puzzle.clues.length) {
+      game.phase = 'finished';
+      game.result = 'Semua kata ditemukan.';
+    }
   } else if (action.type === 'drawing:choose') {
     if (game.kind !== 'drawing' || game.phase !== 'open' || playerId !== game.players[0] || game.drawingWord || typeof action.word !== 'string' || !game.drawingChoices?.includes(action.word)) return fail;
     game.drawingWord = action.word;

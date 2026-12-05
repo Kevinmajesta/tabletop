@@ -1,28 +1,42 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {newGame,gameAction,gameView} from '../dist-server/minigames.js';
+import {ttsPilihanEntries} from '../dist-server/tts-pilihan.js';
+import {wordSearchPath} from '../dist-server/word-search-grid.js';
 const act=(g,id,type,data={},dm=false)=>gameAction(g,id,dm,{type,...data});
+const find = (g, id, { start, end }) => act(g, id, 'coop:word', { start: end, end: start, round: g.round });
 test('two-room puzzle enforces teams, hides other room, exchanges keys and finishes without circular locks',()=>{
  const g=newGame('c','cooprooms');
  assert.ok(act(g,'gm','start',{},true));
  assert.ok(act(g,'gm','coop:assign',{teams:[['a','b'],['b','d']]},true));
  assert.equal(act(g,'gm','coop:assign',{teams:[['a','b'],['c','d']]},true),null);
  assert.equal(act(g,'gm','start',{},true),null);
- assert.ok(act(g,'c','coop:crossword',{id:'7M',answer:'KONSER'}));
+ const puzzle = g.coop.wordSearch;
+ assert.equal(puzzle.clues.length, Math.ceil(ttsPilihanEntries.length / 2));
+ assert.equal(new Set(puzzle.clues.map(({text}) => text)).size, puzzle.clues.length);
+ for (const {id,word} of puzzle.solutions) {
+  assert.ok(ttsPilihanEntries.some(({clue,answer}) => clue === puzzle.clues[id].text && answer === word));
+ }
+ assert.ok(find(g,'c',puzzle.solutions[0]));
+ assert.ok(act(g,'a','coop:word',{...puzzle.solutions[0],round:g.round-1}));
  assert.ok(act(g,'a','coop:cipher',{answer:'anything'}));
  assert.ok(act(g,'x','coop:seat',{seat:0,name:'ANI'}));
  let a=gameView(g,'a',false),b=gameView(g,'c',false),x=gameView(g,'x',false);
- assert.ok(a.coop.crossword);assert.equal(a.coop.cipher,undefined);assert.equal(b.coop.crossword,undefined);assert.equal(x.coop.cipher,undefined);assert.equal(x.coop.seats.length,0);
- assert.ok(!JSON.stringify(a).includes('KAPKG'));assert.ok(!JSON.stringify(b).includes('answer'));
+ assert.ok(a.coop.wordSearch);assert.equal(a.coop.cipher,undefined);assert.equal(b.coop.wordSearch,undefined);assert.equal(x.coop.cipher,undefined);assert.equal(x.coop.seats.length,0);
+ assert.ok(!('solutions' in a.coop.wordSearch));
+ assert.deepEqual(b.coop.wordProgress,{found:0,total:10});
+ assert.equal(x.coop.wordSearch,undefined);
  const first='FANI BERADA DUA KURSI SEARAH JARUM JAM DARI EKA';
  assert.equal(act(g,'c','coop:cipher',{answer:first}),null);
  // Tidak ada sandi Vigenère lagi: setelah Morse, tim sandi langsung ke Transposisi.
  assert.equal(g.coop.cipherStage,1);
- for(const id of ['7M','5T','9T','15M','12T']) {const e=g.coop.crossword.crosswordEntries.find(e=>e.id===id);assert.equal(act(g,'a','coop:crossword',{id,answer:e.answer}),null);}
- // Tim kursi: penjelasan + 4 petunjuk kursi + 2 petunjuk dari TTS (masih terkunci: baru 5 dari 19 jawaban).
- assert.equal(gameView(g,'a',false).coop.clues.length,7);
+ for(const solution of puzzle.solutions.slice(0,4)) assert.equal(find(g,'a',solution),null);
  assert.equal(gameView(g,'a',false).coop.clues.filter(c=>c.startsWith('🔒')).length,2);
- assert.ok(!JSON.stringify(gameView(g,'a',false).coop.clues).includes('ANI DAN BUDI'));
+ assert.equal(find(g,'b',puzzle.solutions[4]),null);
+ assert.equal(find(g,'a',puzzle.solutions[4]),null);
+ assert.deepEqual(gameView(g,'c',false).coop.wordProgress,{found:5,total:10});
+ assert.equal(gameView(g,'a',false).coop.clues.filter(c=>c.startsWith('🔒')).length,1);
+ assert.ok(gameView(g,'a',false).coop.clues.some(c=>/ANI DAN BUDI TERPISAH DUA ORANG/.test(c)));
  const last = gameView(g,'c',false).coop;
  assert.match(last.cipher, /Transposisi/);
  assert.doesNotMatch(last.cipher, /Vigenere/);
@@ -52,8 +66,8 @@ test('two-room puzzle enforces teams, hides other room, exchanges keys and finis
  assert.equal(act(g,'d','coop:cipher',{answer:code.match(/.{2}/g).join(' ')}),null);
  assert.ok(gameView(g,'c',false).coop.clues.includes(code));
  assert.ok(act(g,'a','coop:final',{answer:code}));
- for(const e of g.coop.crossword.crosswordEntries)act(g,'a','coop:crossword',{id:e.id,answer:e.answer});
- // TTS selesai: kedua petunjuk tambahan terbuka.
+ for(const solution of puzzle.solutions.slice(5)) assert.equal(find(g,'b',solution),null);
+ // Semua kata ditemukan: kedua petunjuk tambahan terbuka.
  assert.ok(gameView(g,'a',false).coop.clues.some(c=>/ANI DAN BUDI TERPISAH DUA ORANG/.test(c)));
  assert.ok(gameView(g,'a',false).coop.clues.some(c=>/DODI BERADA DUA KURSI SEARAH JARUM JAM DARI BUDI/.test(c)));
  assert.ok(!gameView(g,'a',false).coop.clues.some(c=>c.startsWith('🔒')));
@@ -78,9 +92,54 @@ test('GM mendapat kunci jawaban lengkap Dua Ruangan, pemain tidak', () => {
  assert.equal(act(g, 'gm', 'coop:assign', { teams: [['a', 'b'], ['c', 'd']] }, true), null);
  assert.equal(act(g, 'gm', 'start', {}, true), null);
  const key = gameView(g, 'gm', true).coop.key;
- assert.deepEqual(key.map(s => s.title.split(' ')[0]), ['Teka-teki', 'Susunan', 'Petunjuk', 'Sandi', 'Sandi']);
+ assert.deepEqual(key.map(s => s.title.split(' ')[0]), ['Cari', 'Susunan', 'Petunjuk', 'Sandi', 'Sandi']);
  const text = JSON.stringify(key);
- for (const e of g.coop.crossword.crosswordEntries) assert.ok(text.includes(`${e.id}: ${e.answer}`), e.id);
+ for (const {id,word} of g.coop.wordSearch.solutions) assert.ok(key[0].lines.includes(`${id+1}: ${word}`));
  assert.ok(text.includes('Kursi 1: HANA') && !text.includes('Vigen') && text.includes('832659147238954761'));
  for (const id of ['a', 'c', 'x']) assert.equal(gameView(g, id, false).coop.key, undefined);
+});
+
+test('an active TTS round retains its clues and turns into Cari Kata on a new round', () => {
+ const game = newGame('legacy', 'cooprooms');
+ const crossword = newGame('legacy:tts', 'ttspilihan');
+ assert.equal(act(crossword, 'gm', 'start', {}, true), null);
+ assert.equal(act(game, 'gm', 'coop:assign', { teams: [['a', 'b'], ['c', 'd']] }, true), null);
+ game.phase = 'open';
+ game.round = 1;
+ game.coop.crossword = crossword;
+ const answer = ttsPilihanEntries[0];
+ assert.equal(act(game, 'a', 'coop:crossword', { id: answer.id, answer: answer.answer }), null);
+ const view = gameView(game, 'b', false).coop;
+ assert.deepEqual(view.crossword.crosswordSolved, [answer.id]);
+ assert.equal(view.wordSearch, undefined);
+ assert.equal(act(game, 'gm', 'reset', {}, true), null);
+ assert.equal(act(game, 'gm', 'coop:assign', { teams: [['a', 'b'], ['c', 'd']] }, true), null);
+ assert.equal(act(game, 'gm', 'start', {}, true), null);
+ assert.equal(game.round, 2);
+ assert.equal(game.coop.wordSearch.clues.length, 10);
+ assert.equal(game.coop.crossword, undefined);
+});
+
+test('Cari Kata keeps the same board and clues across new rounds', () => {
+ const game = newGame('fixed-board', 'cooprooms');
+ const teams = [['a', 'b'], ['c', 'd']];
+ assert.equal(act(game, 'gm', 'coop:assign', { teams }, true), null);
+ assert.equal(act(game, 'gm', 'start', {}, true), null);
+ const first = game.coop.wordSearch;
+ assert.equal(first.size, 13);
+ assert.equal(first.letters.length, 169);
+ for (const { start, end, word } of first.solutions) {
+  const path = wordSearchPath(first.size, start, end);
+  assert.equal(path.map(cell => first.letters[cell]).join(''), word);
+ }
+ assert.equal(find(game, 'a', first.solutions[0]), null);
+ assert.equal(first.found.length, 1);
+ assert.equal(act(game, 'gm', 'reset', {}, true), null);
+ assert.equal(act(game, 'gm', 'coop:assign', { teams }, true), null);
+ assert.equal(act(game, 'gm', 'start', {}, true), null);
+ const second = game.coop.wordSearch;
+ assert.deepEqual(second.letters, first.letters);
+ assert.deepEqual(second.clues, first.clues);
+ assert.deepEqual(second.solutions, first.solutions);
+ assert.deepEqual(second.found, []);
 });

@@ -1,12 +1,17 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Armchair, Check, DoorClosed, DoorOpen, Grid3x3, KeyRound, Play, ScrollText } from 'lucide-react';
 import type { Game } from '../server/minigames';
+import type { Socket } from 'socket.io-client';
 import Crossword from './Crossword';
+import WordSearch from './WordSearch';
+import useCoopWordPresence from './use-coop-word-presence';
 import './coop.css';
 
 type Props = {
   game: Game;
+  socket: Socket | null;
   disabled: boolean;
+  error: string;
   send: (action: Record<string, unknown>) => void;
   dm: boolean;
   members: { id: string; name: string; online: boolean; dm: boolean }[];
@@ -71,14 +76,14 @@ function readable(text: string): ReactNode {
   return parts.map((part, i) => (i % 2 === 1 ? <b key={i}>{part.toUpperCase()}</b> : <Fragment key={i}>{part}</Fragment>));
 }
 
-export default function CoopPuzzle({ game, disabled, send, dm, members }: Props) {
+export default function CoopPuzzle({ game, socket, disabled, error, send, dm, members }: Props) {
   const coop = game.coop;
   const assigned = [coop?.teams[0]?.[0] || '', coop?.teams[0]?.[1] || '', coop?.teams[1]?.[0] || '', coop?.teams[1]?.[1] || ''];
   const assignmentKey = JSON.stringify(assigned);
   const [players, setPlayers] = useState(assigned);
   const [cipherAnswer, setCipherAnswer] = useState('');
   const [finalAnswer, setFinalAnswer] = useState('');
-  const [panel, setPanel] = useState<'chairs' | 'tts' | 'cipher'>('chairs');
+  const [panel, setPanel] = useState<'chairs' | 'words' | 'cipher'>('chairs');
   useEffect(() => { setPanel(game.coop?.room === 'cipher' ? 'cipher' : 'chairs'); }, [game.tokenId, game.coop?.room]);
   useEffect(() => { setPlayers(JSON.parse(assignmentKey)); }, [game.tokenId, game.round, assignmentKey]);
   useEffect(() => { setCipherAnswer(''); setFinalAnswer(''); }, [game.tokenId, game.round, game.phase, coop?.cipherStage]);
@@ -86,11 +91,15 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
   const locked = disabled || game.phase !== 'open';
   const chairs = dm || coop?.room === 'chairs';
   const cipher = dm || coop?.room === 'cipher';
+  const puzzle = coop?.wordSearch;
+  const wordsOpen = chairs && panel === 'words' && !!puzzle;
+  const presence = useCoopWordPresence(socket, game.tokenId, game.round, wordsOpen && game.phase === 'open');
   const memberName = (id: string) => members.find(member => member.id === id)?.name || 'Pemain';
   const teamNames = (index: number) => (coop?.teams[index] || []).map(memberName).join(' & ');
 
   if (game.phase === 'waiting') return <section className="coop-setup">
     <p className="coop-lede">Dua pemain masuk ruang kursi, dua pemain masuk ruang sandi. Setiap ruang hanya memegang separuh petunjuk, jadi kedua tim harus saling bicara.</p>
+    {error && <p role="alert" className="minigame-error">{error}</p>}
     {dm ? <fieldset className="coop-assign" disabled={disabled}>
       <legend>Bagi empat pemain ke dua ruangan</legend>
       {[0, 1].map(room => (
@@ -119,7 +128,11 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
   if (!coop) return <p role="status">Menunggu data ruang.</p>;
   if (!chairs && !cipher) return <p className="coop-waiting">Kamu penonton. Kedua tim sedang bertukar petunjuk.</p>;
 
-  const ttsSolved = coop.crossword?.crosswordSolved?.length;
+  const progress = coop.wordProgress;
+  const solved = progress?.found ?? coop.crossword?.crosswordSolved?.length;
+  const total = progress?.total ?? coop.crossword?.crosswordEntries?.length ?? 19;
+  const wordSearchRound = !!progress;
+  const puzzleName = wordSearchRound ? 'Cari Kata' : 'Teka-teki silang';
   const cipherDone = Math.min(coop.cipherStage, cipherStages.length);
   const room = dm ? 'dm' : coop.room;
   const lines = (coop.cipher || '').split('\n');
@@ -139,10 +152,10 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
         </p>
       </div>
       <ol className="coop-milestones" aria-label="Progres sesi">
-        <li data-done={ttsSolved === 19 || undefined}>
-          <span>Teka-teki silang</span>
-          <strong>{ttsSolved ?? '—'}<small>/19</small></strong>
-          <i className="coop-meter" aria-hidden="true"><i style={{ width: `${((ttsSolved ?? 0) / 19) * 100}%` }} /></i>
+        <li data-done={solved === total || undefined}>
+          <span>{puzzleName}</span>
+          <strong>{solved ?? '—'}<small>/{total}</small></strong>
+          <i className="coop-meter" aria-hidden="true"><i style={{ width: `${((solved ?? 0) / total) * 100}%` }} /></i>
         </li>
         <li data-done={coop.seatDone || undefined}>
           <span>Susunan kursi</span>
@@ -175,22 +188,36 @@ export default function CoopPuzzle({ game, disabled, send, dm, members }: Props)
     <nav className="coop-tabs" aria-label="Panel puzzle">
       {chairs && <>
         <button type="button" aria-pressed={panel === 'chairs'} onClick={() => setPanel('chairs')}><Armchair size={16} aria-hidden="true" />Susunan kursi</button>
-        <button type="button" aria-pressed={panel === 'tts'} onClick={() => setPanel('tts')}><Grid3x3 size={16} aria-hidden="true" />Teka-teki silang</button>
+        <button type="button" aria-pressed={panel === 'words'} onClick={() => setPanel('words')}><Grid3x3 size={16} aria-hidden="true" />{puzzleName}</button>
       </>}
       {cipher && <button type="button" aria-pressed={panel === 'cipher'} onClick={() => setPanel('cipher')}><KeyRound size={16} aria-hidden="true" />Ruang sandi</button>}
     </nav>
 
-    <div className="coop-columns">
-      {!!coop.clues?.length && <aside className="coop-notes">
+    {error && (panel !== 'words' || !puzzle) && <p role="alert" className="minigame-error">{error}</p>}
+    <div className={wordsOpen ? 'coop-columns coop-word-columns' : 'coop-columns'}>
+      {!wordsOpen && !!coop.clues?.length && <aside className="coop-notes">
         <h4><ScrollText size={16} aria-hidden="true" />{room === 'cipher' ? 'Pesan terpecahkan' : 'Catatan ruangan'}</h4>
         <ol>{coop.clues.map((clue, index) => <li key={index}>{readable(clue)}</li>)}</ol>
         <p>{room === 'cipher' ? 'Bacakan pesan ini kepada tim kursi.' : 'Sampaikan petunjuk kepada tim sebelah lewat suara atau chat.'}</p>
       </aside>}
 
       <div className="coop-main">
-        {chairs && <section hidden={panel !== 'tts'} className="coop-panel">
-          <p className="coop-tts-note">Setiap jawaban TTS mendekatkan kalian ke dua petunjuk kursi tersembunyi: satu terbuka saat separuh TTS terisi, satu lagi saat TTS selesai.</p>
-          {coop.crossword ? <Crossword key={`${game.tokenId}-${game.round}`} game={coop.crossword} disabled={locked} send={action => send({ ...action, type: 'coop:crossword' })} /> : <p>Menunggu papan TTS.</p>}
+        {chairs && panel === 'words' && <section className="coop-panel coop-word-panel">
+          {puzzle ? (
+            <>
+              <p className="coop-tts-note">Petunjuk di tab Susunan kursi terbuka setelah {Math.ceil(puzzle.clues.length / 2)} dan {puzzle.clues.length} kata ditemukan.</p>
+              <WordSearch key={game.tokenId + ':' + game.round} puzzle={puzzle} round={game.round} hideClueLength
+                finished={puzzle.found.length === puzzle.clues.length} disabled={locked} error={error}
+                peers={presence.peers} onPointer={presence.updatePointer}
+                send={action => send({ ...action, type: 'coop:word' })} />
+            </>
+          ) : coop.crossword ? (
+            <>
+              <p className="coop-tts-note">Petunjuk kursi terbuka saat separuh TTS terisi dan saat TTS selesai.</p>
+              <Crossword key={game.tokenId + ':' + game.round} game={coop.crossword} disabled={locked}
+                send={action => send({ ...action, type: 'coop:crossword' })} />
+            </>
+          ) : <p>Menunggu papan permainan.</p>}
         </section>}
 
         {chairs && <section hidden={panel !== 'chairs'} className="coop-panel">
