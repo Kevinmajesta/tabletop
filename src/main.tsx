@@ -31,6 +31,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  UserRound,
   Skull,
   Eye,
   EyeOff,
@@ -2033,6 +2034,29 @@ function App() {
                         <button type="button" className="tq-chip" disabled={!connected} aria-pressed={!!selectedToken.movable} title="Semua pemain bisa menggeser token ini (mis. peti, kereta, NPC tawanan)" onClick={() => send({ movable: !selectedToken.movable }, "Pengaturan token gagal disimpan.")}>
                           <Hand size={13} /> Digeser semua
                         </button>
+                      )}
+                      {!selectedToken.minigame && !selectedToken.prop && single && (() => {
+                        // Benang Ariadne: token ini memegang ujung benang; tiap langkahnya meninggalkan jejak merah.
+                        const holding = activeScene?.thread?.tokenId === selectedToken.id;
+                        return (
+                          <button type="button" className="tq-chip" disabled={!connected} aria-pressed={holding} title={holding ? "Lepas benang (jejak tetap ada)" : "Pegang benang Ariadne: setiap langkah token ini meninggalkan jejak benang merah"} onClick={() => socketRef.current?.timeout(5000).emit("tabletop:action", { type: holding ? "thread:release" : "thread:hold", sceneId: activeScene?.id, id: selectedToken.id }, (timeout: Error | null, result?: { error?: string }) => { if (timeout || result?.error) setError(result?.error || "Benang gagal diatur."); })}>
+                            🧵 {holding ? "Memegang benang" : "Pegang benang"}
+                          </button>
+                        );
+                      })()}
+                      {isDM && !!activeScene?.thread?.points.length && single && (
+                        <button type="button" className="tq-chip danger" disabled={!connected} title="Hapus seluruh jejak benang di scene ini" onClick={() => { if (confirm("Hapus seluruh benang Ariadne di scene ini?")) socketRef.current?.emit("tabletop:action", { type: "thread:clear", sceneId: activeScene?.id }); }}>
+                          Hapus benang
+                        </button>
+                      )}
+                      {isDM && !selectedToken.minigame && !selectedToken.prop && single && (
+                        <label className="tq-owner" title="Pemain pemilik bisa menggerakkan token ini dan melihat dari sini (mis. familiar atau summon)">
+                          <UserRound size={13} />
+                          <select value={selectedToken.ownerId} disabled={!connected} onChange={(e) => send({ ownerId: e.target.value }, "Pemilik token gagal diubah.")}>
+                            {!(room?.members || []).some((m) => m.id === selectedToken.ownerId) && <option value={selectedToken.ownerId}>Pemilik lama</option>}
+                            {(room?.members || []).map((m) => <option key={m.id} value={m.id}>{m.id === identity?.playerId ? "Milik DM" : `Milik ${m.name}`}</option>)}
+                          </select>
+                        </label>
                       )}
                       {savable && (
                         <button type="button" className="tq-chip" disabled={!connected} title="Simpan token ini ke Gudang supaya bisa dipakai lagi di peta lain" onClick={() => libraryCall("library:save", selectedToken.id, "Token gagal disimpan ke gudang.")}>

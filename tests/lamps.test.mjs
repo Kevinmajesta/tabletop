@@ -64,5 +64,84 @@ test('hanya DM yang bisa menempel, mengatur, dan menghapus lampu', { timeout: 30
     assert.deepEqual(await dm.act({ type: 'mark:remove', id }), { ok: true });
     await pause(150);
     assert.equal(player.lamp(), undefined);
-  } finally { sockets.forEach(s => s.disconnect()); server.kill(); rmSync(data, { recursive: true, force: true }); }
+  } finally { sockets.forEach(s => s.disconnect()); server.kill(); await once(server, 'exit'); rmSync(data, { recursive: true, force: true }); }
+});
+
+test('familiar: DM memberikan token burung hantu ke pemain, pemain melihat dari dua token dan bisa menggerakkannya', { timeout: 30000 }, async () => {
+  const data = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'owl-'));
+  const scene = dark();
+  Object.assign(scene, { fog: false, daylight: true });
+  scene.tokens.push({ id: 'owl', ownerId: 'dm', name: 'Owl', image: '', x: 85, y: 50, visionRange: 30 });
+  writeFileSync(join(data, 'rooms.json'), JSON.stringify({ OWL: { id: 'OWL', title: 'OWL', dmKey: 'k', map: null, members: {}, messages: [], tokens: scene.tokens, scenes: [scene], activeSceneId: 'main', preparedSceneId: 'main', playerScenes: {} } }));
+  const port = 51000 + Math.floor(Math.random() * 90), base = `http://localhost:${port}`;
+  const server = spawn(process.execPath, ['dist-server/index.js'], { env: { ...process.env, PORT: String(port), DATA_DIR: data }, stdio: 'ignore' });
+  const sockets = [], pause = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(base); break; } catch { await pause(100); } }
+    const enter = async id => {
+      const socket = io(base, { transports: ['websocket'], reconnection: false });
+      sockets.push(socket);
+      await once(socket, 'connect');
+      let state;
+      socket.on('room:state', s => { state = s; });
+      socket.on('room:patch', ({ patch }) => { state = { ...state, ...patch }; });
+      assert.equal((await socket.timeout(3000).emitWithAck('room:join', { roomId: 'OWL', playerId: id, name: id, playerSecret: `s-${id}` })).ok, true);
+      return { socket, act: p => socket.timeout(3000).emitWithAck('tabletop:action', { sceneId: 'main', ...p }), tokens: () => state.scenes[0].tokens };
+    };
+    const dm = await enter('dm'), player = await enter('player');
+    await pause(200);
+    assert.ok(!player.tokens().some(t => t.id === 'owl'), 'burung hantu belum terlihat (gelap, jauh)');
+    assert.match((await player.act({ type: 'token:update', id: 'hero', ownerId: 'dm' })).error, /Hanya DM/);
+    assert.deepEqual(await dm.act({ type: 'token:update', id: 'owl', ownerId: 'player' }), { ok: true });
+    await pause(200);
+    const owl = player.tokens().find(t => t.id === 'owl');
+    assert.equal(owl?.ownerId, 'player');
+    assert.equal(owl.visionSource, true, 'otomatis jadi sumber penglihatan');
+    const s = { ...scene, tokens: player.tokens() };
+    assert.ok(visible({ x: 88, y: 50 }, s, 'player'), 'melihat dari burung hantu');
+    assert.ok(visible({ x: 12, y: 50 }, s, 'player'), 'tetap melihat dari token sendiri');
+    player.socket.emit('token:move', { id: 'owl', x: 70, y: 40, final: true });
+    await pause(200);
+    assert.deepEqual([player.tokens().find(t => t.id === 'owl').x, player.tokens().find(t => t.id === 'owl').y], [70, 40], 'pemain bisa menggerakkan burung hantu');
+    assert.deepEqual(await dm.act({ type: 'token:update', id: 'owl', ownerId: 'dm' }), { ok: true });
+  } finally { sockets.forEach(s => s.disconnect()); server.kill(); await once(server, 'exit'); rmSync(data, { recursive: true, force: true }); }
+});
+
+test('benang Ariadne: pemegang meninggalkan jejak, titik segaris digabung, lepas berhenti, hanya DM yang menghapus', { timeout: 30000 }, async () => {
+  const data = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'thread-'));
+  const scene = newScene('Labirin', 'main');
+  scene.tokens = [{ id: 'hero', ownerId: 'player', name: 'Hero', image: '', x: 10, y: 50 }, { id: 'npc', ownerId: 'dm', name: 'NPC', image: '', x: 20, y: 50 }];
+  writeFileSync(join(data, 'rooms.json'), JSON.stringify({ THR: { id: 'THR', title: 'THR', dmKey: 'k', map: null, members: {}, messages: [], tokens: scene.tokens, scenes: [scene], activeSceneId: 'main', preparedSceneId: 'main', playerScenes: {} } }));
+  const port = 51100 + Math.floor(Math.random() * 90), base = `http://localhost:${port}`;
+  const server = spawn(process.execPath, ['dist-server/index.js'], { env: { ...process.env, PORT: String(port), DATA_DIR: data }, stdio: 'ignore' });
+  const sockets = [], pause = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    for (let i = 0; i < 100; i++) { try { await fetch(base); break; } catch { await pause(100); } }
+    const enter = async id => {
+      const socket = io(base, { transports: ['websocket'], reconnection: false });
+      sockets.push(socket);
+      await once(socket, 'connect');
+      let state;
+      socket.on('room:state', s => { state = s; });
+      socket.on('room:patch', ({ patch }) => { state = { ...state, ...patch }; });
+      assert.equal((await socket.timeout(3000).emitWithAck('room:join', { roomId: 'THR', playerId: id, name: id, playerSecret: `s-${id}` })).ok, true);
+      return { socket, act: p => socket.timeout(3000).emitWithAck('tabletop:action', { sceneId: 'main', ...p }), thread: () => state.scenes[0].thread };
+    };
+    const dm = await enter('dm'), player = await enter('player');
+    const move = async (x, y) => { player.socket.emit('token:move', { id: 'hero', x, y, final: true }); await pause(120); };
+    assert.match((await player.act({ type: 'thread:hold', id: 'npc' })).error, /tidak bisa memegang/);
+    assert.deepEqual(await player.act({ type: 'thread:hold', id: 'hero' }), { ok: true });
+    await move(12, 50); await move(14, 50); await move(14, 40); await move(18, 40);
+    await pause(150);
+    assert.deepEqual(player.thread().points, [{ x: 10, y: 50 }, { x: 14, y: 50 }, { x: 14, y: 40 }, { x: 18, y: 40 }], 'titik segaris digabung');
+    assert.equal(dm.thread().tokenId, 'hero');
+    assert.deepEqual(await player.act({ type: 'thread:release' }), { ok: true });
+    await move(25, 40);
+    await pause(150);
+    assert.equal(player.thread().points.length, 4, 'setelah dilepas tidak bertambah');
+    assert.match((await player.act({ type: 'thread:clear' })).error, /Hanya DM/);
+    assert.deepEqual(await dm.act({ type: 'thread:clear' }), { ok: true });
+    await pause(150);
+    assert.equal(player.thread(), undefined);
+  } finally { sockets.forEach(s => s.disconnect()); server.kill(); await once(server, 'exit'); rmSync(data, { recursive: true, force: true }); }
 });

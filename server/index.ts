@@ -28,6 +28,7 @@ import {
   addWalk,
   walkAllowed,
   canReachDoor,
+  followThread,
   lampRadius,
   seesToken,
   PROP_MAX,
@@ -1180,7 +1181,7 @@ io.on("connection", (socket) => {
           return;
         }
         for (const [key, min, max] of [
-          ["columns", 4, 200],
+          ["columns", 4, 300],
           ["distance", 0.1, 1000],
           ["width", 1, 20000],
           ["height", 1, 20000],
@@ -1425,6 +1426,22 @@ io.on("connection", (socket) => {
           fail("Token bukan milikmu.");
           return;
         }
+        // Pemilik token (DM saja), mis. familiar/summon druid diberikan ke pemain: pemain bisa menggerakkannya
+        // dan melihat dari token itu sekaligus dari tokennya sendiri.
+        if (p.ownerId !== undefined) {
+          if (!dm || typeof p.ownerId !== "string" || !room.members[p.ownerId] || token.minigame) {
+            fail("Hanya DM yang bisa memindahkan pemilik token ke anggota room.");
+            return;
+          }
+          if (token.ownerId !== p.ownerId) {
+            token.ownerId = p.ownerId;
+            // Sheet karakter milik orang lain tidak ikut berpindah.
+            const linked = room.characters?.find((c) => c.id === token.characterId);
+            if (linked && linked.ownerId !== p.ownerId) delete token.characterId;
+            // Token yang diberikan ke pemain otomatis jadi sumber penglihatan.
+            if (p.ownerId !== socket.data.playerId && token.visionSource === undefined) token.visionSource = true;
+          }
+        }
         if (p.dead !== undefined && (!dm || typeof p.dead !== "boolean")) {
           fail("Hanya DM boleh mengubah status Dead dengan nilai boolean.");
           return;
@@ -1601,6 +1618,31 @@ io.on("connection", (socket) => {
           ...(points ? { points: points as { x: number; y: number }[] } : {}),
           ...(kind === "light" ? lampPatch(p) : {}),
         });
+      } else if (p.type === "thread:hold" || p.type === "thread:release" || p.type === "thread:clear") {
+        // Benang Ariadne: pemilik token (atau DM) memegang/melepas; hanya DM yang menghapus seluruh benang.
+        if (p.type === "thread:clear") {
+          if (!dm) {
+            fail("Hanya DM yang bisa menghapus benang.");
+            return;
+          }
+          delete scene.thread;
+        } else if (p.type === "thread:release") {
+          const holder = scene.tokens.find((t) => t.id === scene.thread?.tokenId);
+          if (!dm && holder && holder.ownerId !== socket.data.playerId) {
+            fail("Hanya pemegang benang yang bisa melepasnya.");
+            return;
+          }
+          if (scene.thread) scene.thread.tokenId = null;
+        } else {
+          const holder = scene.tokens.find((t) => t.id === p.id);
+          if (!holder || holder.minigame || holder.prop || (!dm && holder.ownerId !== socket.data.playerId)) {
+            fail("Token ini tidak bisa memegang benang.");
+            return;
+          }
+          scene.thread ??= { tokenId: null, points: [] };
+          scene.thread.tokenId = holder.id;
+          followThread(scene, holder);
+        }
       } else if (p.type === "light:update") {
         // Cahaya di peta: pindah, nyala/mati, jangkauan (hanya DM).
         const lamp = dm ? scene.marks.find((m) => m.id === p.id && m.kind === "light") : undefined;
@@ -1645,7 +1687,7 @@ io.on("connection", (socket) => {
           return;
         }
         scene.marks = [...kept, ...walls];
-        const columns = number(p.columns, 4, 200);
+        const columns = number(p.columns, 4, 300);
         if (columns !== undefined) scene.grid.columns = Math.round(columns);
         if (p.offset === true) { scene.grid.offsetX = 0; scene.grid.offsetY = 0; }
       } else if (p.type === "walls:clear") {
@@ -2497,6 +2539,7 @@ io.on("connection", (socket) => {
       // Hanya gerakan oleh pemilik token yang dihitung; GM memindah token pemain = reposisi.
       if (token.ownerId === socket.data.playerId) addWalk(scene, token, target);
       Object.assign(token, target);
+      followThread(scene, token);
       socket.to(room.id).emit("token:moved", { id: token.id, ...target });
       if (trip?.blasts.length) {
         mineLocks.set(token.id, Date.now() + 1500);
@@ -2561,6 +2604,7 @@ io.on("connection", (socket) => {
       const target = trip?.stop ?? { x, y };
       if (token.ownerId === socket.data.playerId) addWalk(scene, token, target);
       Object.assign(token, target);
+      followThread(scene, token);
       socket.to(room.id).emit("token:moved", { id: token.id, ...target });
       if (trip?.changed) mineChanged = true;
       if (trip?.blasts.length) {

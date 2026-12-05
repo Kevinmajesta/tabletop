@@ -313,3 +313,6 @@
 .token-quick .tq-pick input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .token-quick .tq-check{display:inline-flex;align-items:center;gap:5px;color:#b9b2a2;font-size:11px;cursor:pointer;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .token-quick .tq-check input{width:13px;height:13px;min-height:0;margin:0;padding:0;accent-color:#d6ae72}
+.token-quick .tq-owner{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 4px 0 9px;border:1px solid #ffffff24;border-radius:999px;background:#ffffff08;color:#d4d8d4;font-size:11px;font-weight:600}
+.token-quick .tq-owner select{height:22px;min-height:0;padding:0 4px;border:0;background:transparent;color:#f3e5cb;font-size:11px;font-weight:600}
+.token-quick .tq-owner select option{background:#181f20}

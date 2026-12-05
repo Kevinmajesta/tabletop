@@ -645,6 +645,7 @@ export default function BoardTools({
         { d: polygonPath(sightPolygon(c, (width / scene.grid.columns) * 0.6, segs)), opacity: 1 },
       ] };
     };
+    const activeLamps = scene.marks.filter((m) => m.kind === "light" && !m.off);
     const coneOf = (t: { lightShape?: string; lightDir?: number; lightAngle?: number }) => (t.lightShape === "cone" ? { dir: t.lightDir ?? 0, angle: t.lightAngle ?? 90 } : undefined);
     const sources = scene.tokens.filter((t) => !t.hidden && (previewTokenId ? t.id === previewTokenId : t.ownerId === playerId && t.visionSource));
     // Chrome tidak menggambar ulang <mask> yang isinya berubah, jadi setiap perubahan cahaya memakai id mask baru.
@@ -656,14 +657,26 @@ export default function BoardTools({
         ...scene.tokens.filter((t) => t.lightRange && !t.hidden).map((t) => shape(t, t.lightRange!, coneOf(t))),
       ] : null,
       // Lampu peta: terlihat dari jauh selama ada garis pandang dari token (atau untuk semua bila vision mati).
-      lamps: scene.marks.filter((m) => m.kind === "light" && !m.off).map((m) => shape(m.a, lampRadius(m, { ...scene.grid, width, height }))),
-      los: scene.vision ? sources.map((t) => polygonPath(sightPolygon({ x: (t.x / 100) * width, y: (t.y / 100) * height }, Math.hypot(width, height), segs))) : null,
+      lamps: activeLamps.map((m) => shape(m.a, lampRadius(m, { ...scene.grid, width, height }))),
+      // Garis pandang ke cahaya: hanya kalau ada cahaya, dan hanya sejauh cahaya terjauh (bukan seluruh peta).
+      los: scene.vision && activeLamps.length ? sources.map((t) => {
+        const o = { x: (t.x / 100) * width, y: (t.y / 100) * height };
+        const reach = Math.max(...activeLamps.map((m) => Math.hypot((m.a.x / 100) * width - o.x, (m.a.y / 100) * height - o.y) + (lampRadius(m, { ...scene.grid, width, height }) / scene.grid.distance) * (width / scene.grid.columns)));
+        return polygonPath(sightPolygon(o, Math.min(reach, Math.hypot(width, height)), segs));
+      }) : null,
       fog: scene.fog ? {
         lights: sources.filter((t) => t.lightRange).map((t) => shape(t, t.lightRange!, coneOf(t))),
         reveals: scene.marks.filter((m) => m.kind === "reveal").map((m) => ({ x: (Math.min(m.a.x, m.b.x) / 100) * width, y: (Math.min(m.a.y, m.b.y) / 100) * height, w: (Math.abs(m.a.x - m.b.x) / 100) * width, h: (Math.abs(m.a.y - m.b.y) / 100) * height })),
       } : null,
     };
   }, [scene, playerId, previewTokenId, dm, width, height]);
+  // Lapisan bentuk/dinding/pintu: hanya dibangun ulang bila bentuknya berubah, bukan setiap token bergeser
+  // (peta labirin bisa berisi ribuan dinding). Pemain butuh posisi token untuk ikon pintu yang bisa dijangkau.
+  const marksLayer = useMemo(
+    () => scene.marks.filter((m) => m.kind !== "reveal").map((m) => shape(m, m.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scene.marks, scene.id, selectedMarkId, tool, dm, previewTokenId, width, height, connected, socket, playerId, dm ? null : scene.tokens],
+  );
   const panel = (
     <div
       className="board-tools-panel"
@@ -1116,7 +1129,7 @@ export default function BoardTools({
                     <div className="dm-grid-2">
                       <label>
                         Kolom
-                        <input type="number" min={4} max={200} value={scene.grid.columns} onChange={(e) => action({ type: "grid", columns: e.target.valueAsNumber })} />
+                        <input type="number" min={4} max={300} value={scene.grid.columns} onChange={(e) => action({ type: "grid", columns: e.target.valueAsNumber })} />
                       </label>
                       <label>
                         Jarak per kotak
@@ -1425,9 +1438,7 @@ export default function BoardTools({
         setWaypoints([]);
       }}
     >
-      {scene.marks
-        .filter((m) => m.kind !== "reveal")
-        .map((m) => shape(m, m.id))}
+      {marksLayer}
       {dm && !previewTokenId && tool === "select" && (
         <LampHandles
           lamps={lamps}
@@ -1526,6 +1537,20 @@ export default function BoardTools({
             <rect width={width} height={height} fill={`url(#${id("dither")})`} mask={`url(#${id("dark")})`} opacity={0.5} />
           </>}
         </g>;
+      })()}
+      {/* Benang Ariadne: di atas kegelapan, supaya jejak yang sudah dilewati selalu bisa diikuti pulang. */}
+      {scene.thread && scene.thread.points.length > 0 && (() => {
+        const pts = scene.thread.points.map((p) => `${(p.x / 100) * width},${(p.y / 100) * height}`);
+        const holder = scene.tokens.find((t) => t.id === scene.thread!.tokenId);
+        if (holder) pts.push(`${(holder.x / 100) * width},${(holder.y / 100) * height}`);
+        const start = scene.thread.points[0], w = Math.max(2, cellPx * 0.09);
+        return (
+          <g className="ariadne-thread" pointerEvents="none">
+            <polyline points={pts.join(" ")} fill="none" stroke="#3a0a0e" strokeOpacity={0.55} strokeWidth={w * 2.2} strokeLinecap="round" strokeLinejoin="round" />
+            <polyline points={pts.join(" ")} fill="none" stroke="#e0303f" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx={(start.x / 100) * width} cy={(start.y / 100) * height} r={w * 2.4} fill="#e0303f" stroke="#3a0a0e" strokeWidth={w * 0.6} />
+          </g>
+        );
       })()}
       {Object.entries(sharedRulers).map(
         ([id, ruler]) =>

@@ -7,7 +7,7 @@ export const lampRadius = (m: Mark, grid: Grid) => m.radius ?? distance(m.a, m.b
 // Efek suasana di atas peta, dipilih DM per scene.
 export const weathers = ['rain', 'storm', 'snow', 'fog', 'night', 'torch'] as const;
 export type Weather = typeof weathers[number];
-export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
+export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; thread?: Thread; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
 export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
 // Batas posisi (persen peta) untuk gambar peta/prop: boleh keluar dari tabel sampai 1,5× ukuran peta.
 export const PROP_MIN = -150, PROP_MAX = 250;
@@ -33,6 +33,25 @@ export function canReachDoor(scene: Scene, door: Mark, playerId: string) {
 }
 // Penghitung jarak tempuh (mis. scene maze): jarak yang ditempuh tiap token sejak giliran berganti atau GM mereset.
 // Batas per giliran (opsional): gerakan yang membuat total melewati batas ditolak.
+// Benang Ariadne: satu token memegang ujung benang; setiap langkahnya menambah titik di jejak benang.
+export type Thread = { tokenId: string | null; points: Point[] };
+export const MAX_THREAD_POINTS = 4000;
+export function followThread(scene: Scene, token: BoardToken) {
+  const t = scene.thread;
+  if (!t || t.tokenId !== token.id) return;
+  const p = { x: Math.round(token.x * 1000) / 1000, y: Math.round(token.y * 1000) / 1000 };
+  const last = t.points[t.points.length - 1];
+  if (last && Math.hypot(last.x - p.x, last.y - p.y) < 0.02) return;
+  // Titik yang segaris dengan dua titik sebelumnya cukup menggeser titik terakhir (benang tetap ringan).
+  const prev = t.points[t.points.length - 2];
+  if (prev && last) {
+    const cross = (last.x - prev.x) * (p.y - prev.y) - (last.y - prev.y) * (p.x - prev.x);
+    const dot = (last.x - prev.x) * (p.x - last.x) + (last.y - prev.y) * (p.y - last.y);
+    if (Math.abs(cross) < 1e-3 && dot > 0) { t.points[t.points.length - 1] = p; return; }
+  }
+  t.points.push(p);
+  if (t.points.length > MAX_THREAD_POINTS) t.points.shift();
+}
 export function walkAllowed(scene: Scene, token: BoardToken, to: Point) {
   if (!scene.walkMeter || !scene.walkLimit || token.prop || token.minigame) return true;
   return (scene.walked?.[token.id] ?? 0) + distance(token, to, scene.grid) <= scene.walkLimit + 1e-6;
