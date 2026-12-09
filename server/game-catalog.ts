@@ -10,6 +10,8 @@ export const gameKinds = [
   "crossword",
   "ttspilihan",
   "wordsearch",
+  "falsescore",
+  "audiotest",
   "cooprooms",
   "seating",
   "drawing",
@@ -50,6 +52,8 @@ export const gameCatalog: Record<
   crossword: { name: "Teka-teki Silang Indonesia", mark: "TTS", mode: "party" },
   ttspilihan: { name: "TTS-Pilihan", mark: "TTS-P", mode: "party" },
   wordsearch: { name: "Cari Kata", mark: "A–Z", mode: "party" },
+  falsescore: { name: "Partitur Palsu", mark: "♫", mode: "party" },
+  audiotest: { name: "Tes Audio", mark: "♪", mode: "party" },
   cooprooms: {
     name: "Dua Ruangan · Kursi & Sandi",
     mark: "2+2",
@@ -90,7 +94,7 @@ export const fixedPlayers = (kind: GameKind) =>
       : 0;
 
 const openPartyKinds = new Set<GameKind>([
-  "crossword", "ttspilihan", "wordsearch", "seating", "wallclock", "relicscale",
+  "crossword", "ttspilihan", "wordsearch", "falsescore", "seating", "wallclock", "relicscale",
   "journal", "cryptex", "whodunit", "lockpick", "tavern", "alchemy", "potion",
   "compass", "runes", "shift", "jigsaw",
 ]);

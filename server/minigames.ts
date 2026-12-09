@@ -3,6 +3,7 @@ export { gameCatalog, gameKinds, fixedPlayers, isOpenParty } from './game-catalo
 export type { GameKind } from './game-catalog.js';
 import { ttsPilihanEntries } from './tts-pilihan.js';
 import { findWord, newWordSearch, wordSearchView, type WordSearchState, type WordSearchView } from './word-search.js';
+import { newScorePuzzle, scoreAction, scoreView, type ScoreBoard, type ScorePuzzle } from './false-score.js';
 import { coopAction, coopView, type CoopState } from './coop-rooms.js';
 import { newScale, weigh, scaleView, scaleRelics, type ScaleState } from './relic-scale.js';
 import { newJournal, checkJournal, journalView, type JournalState } from './torn-journal.js';
@@ -102,6 +103,7 @@ export type Game = {
   bombModules?: BombModule[];
   cipherLayers?: CipherLayer[]; cipherStage?: number;
   wordSearch?: WordSearchState | WordSearchView;
+  scorePuzzle?: ScorePuzzle | ScoreBoard;
   crosswordColumns?: number; crosswordEntries?: CrosswordEntry[]; crosswordSolved?: string[]; crosswordLetters?: string[];
   clockTimes?: string[];
   seatingNames?: string[]; seatingSeats?: string[]; seatingClues?: string[]; seatingSolution?: string[];
@@ -118,8 +120,9 @@ export function closeMemoryMismatch(game: Game, now = Date.now()) {
   return true;
 }
 export function gameView(game: Game, playerId: string, dm: boolean): Game {
-  const { coop, scale, journal, cryptex, whodunit, lock, tiles, answer, memoryBoard, memoryOpen, wires, bombModules, cipherLayers: layers, crosswordEntries: entries, wordSearch, seatingSolution, drawingChoices, drawingWord, ...view } = game;
+  const { coop, scale, journal, cryptex, whodunit, lock, tiles, answer, memoryBoard, memoryOpen, wires, bombModules, cipherLayers: layers, crosswordEntries: entries, wordSearch, scorePuzzle, seatingSolution, drawingChoices, drawingWord, ...view } = game;
   if (game.kind === 'cooprooms') return { ...view, coop: coopView(game, playerId, dm) };
+  if (game.kind === 'falsescore') return { ...view, ...(scorePuzzle && 'answer' in scorePuzzle && { scorePuzzle: scoreView(scorePuzzle, dm) }) };
   if (game.kind === 'wordsearch') {
     return { ...view, ...(wordSearch && game.phase !== 'waiting' ? { wordSearch: wordSearchView(wordSearch) } : {}) };
   }
@@ -222,6 +225,7 @@ export function gameAction(game: Game, playerId: string, dm: boolean, action: Re
   } else if (action.type === 'reset') {
     if (!dm) return 'Hanya GM boleh mengatur ronde.';
     delete game.wordSearch;
+    delete game.scorePuzzle;
     Object.assign(game, { phase: 'waiting', choices: {}, result: '', board: Array(boardSize(game.kind)).fill(''), turn: 0, moveHistory: [], memoryOpen: [], memoryPairs: 0 });
     delete game.question; delete game.answer; delete game.memoryBoard; delete game.memoryCloseAt; delete game.wires; delete game.bombModules; delete game.cipherLayers; delete game.cipherStage; delete game.crosswordEntries; delete game.crosswordSolved; delete game.crosswordLetters; delete game.clockTimes; delete game.seatingNames; delete game.seatingSeats; delete game.seatingClues; delete game.seatingSolution; delete game.scale; delete game.journal; delete game.cryptex; delete game.whodunit; delete game.lock; delete game.tiles; delete game.drawingRound; delete game.drawingChoices; delete game.drawingWord; delete game.drawingStrokes;
   } else if (action.type === 'start') {
@@ -235,6 +239,8 @@ export function gameAction(game: Game, playerId: string, dm: boolean, action: Re
       game.drawingChoices = [...drawingWords[0]];
       game.drawingStrokes = [];
       delete game.drawingWord;
+    } else if (game.kind === 'falsescore') {
+      game.scorePuzzle = newScorePuzzle(game.round);
     } else if (game.kind === 'wordsearch') {
       if (!randomInt) return 'Pembuat acak tidak tersedia.';
       const puzzle = newWordSearch(randomInt);
@@ -347,6 +353,15 @@ export function gameAction(game: Game, playerId: string, dm: boolean, action: Re
       game.memoryPairs = 0;
     }
     game.round++; game.phase = 'open';
+  } else if (action.type === 'score:set' || action.type === 'score:restore' || action.type === 'score:check') {
+    const puzzle = game.scorePuzzle;
+    if (game.kind !== 'falsescore' || game.phase !== 'open' || action.round !== game.round || !puzzle || !('answer' in puzzle)) return fail;
+    const error = scoreAction(puzzle, action);
+    if (error) return error;
+    if (action.type === 'score:check' && puzzle.checked?.corrected === puzzle.mistakes && puzzle.checked.extra === 0) {
+      game.phase = 'finished';
+      game.result = 'Partitur sudah cocok.';
+    }
   } else if (action.type === 'wordsearch:find') {
     const puzzle = game.wordSearch;
     if (game.kind !== 'wordsearch' || game.phase !== 'open' || action.round !== game.round || !puzzle || !('solutions' in puzzle)) return fail;

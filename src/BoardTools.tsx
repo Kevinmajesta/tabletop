@@ -24,9 +24,11 @@ import {
   ChevronDown,
   BookOpen,
   Pencil,
+  GripVertical,
 } from "lucide-react";
 import {
   conditions,
+  MAX_SCENES,
   distance,
   type Scene,
   type Point,
@@ -45,6 +47,22 @@ import "./board-tools.css";
 import "./dm-menu.css";
 
 type Tool = "select" | "ruler" | "ping" | Mark["kind"];
+
+function clampDmPanel(panel: HTMLDivElement, position: Point): Point {
+  const anchor = panel.parentElement;
+  const stage = anchor?.offsetParent;
+  if (!anchor || !(stage instanceof HTMLElement)) return position;
+  const origin = anchor.getBoundingClientRect();
+  const bounds = stage.getBoundingClientRect();
+  const edge = 8;
+  const left = bounds.left + stage.clientLeft - origin.left + edge;
+  const top = bounds.top + stage.clientTop - origin.top + edge;
+  return {
+    x: Math.max(left, Math.min(position.x, left + stage.clientWidth - panel.offsetWidth - edge * 2)),
+    y: Math.max(top, Math.min(position.y, top + stage.clientHeight - panel.offsetHeight - edge * 2)),
+  };
+}
+
 type Ping = Point & {
   id: string;
   sceneId: string;
@@ -215,6 +233,46 @@ export default function BoardTools({
     return () => window.removeEventListener("tabletop:popover-open", close);
   }, []);
   const [dmMenu, setDmMenu] = useState(false);
+  const dmPanel = useRef<HTMLDivElement>(null);
+  const [dmPanelPosition, setDmPanelPosition] = useState<Point | null>(null);
+  const dmPanelDrag = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null);
+  useEffect(() => {
+    const panel = dmPanel.current;
+    const stage = panel?.parentElement?.offsetParent;
+    if (!dm || !dmMenu || !open || !panel || !stage) return;
+    const observer = new ResizeObserver(() => {
+      setDmPanelPosition((position) => {
+        if (!position) return position;
+        const next = clampDmPanel(panel, position);
+        return next.x === position.x && next.y === position.y ? position : next;
+      });
+    });
+    observer.observe(stage);
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+      dmPanelDrag.current = null;
+    };
+  }, [dm, dmMenu, open]);
+
+  function startDmPanelDrag(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !event.isPrimary || !dmPanel.current) return;
+    const rect = dmPanel.current.getBoundingClientRect();
+    dmPanelDrag.current = { pointerId: event.pointerId, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveDmPanel(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = dmPanelDrag.current;
+    const panel = dmPanel.current;
+    const anchor = panel?.parentElement;
+    if (!drag || drag.pointerId !== event.pointerId || !panel || !anchor) return;
+    const origin = anchor.getBoundingClientRect();
+    setDmPanelPosition(clampDmPanel(panel, {
+      x: event.clientX - origin.left - drag.offsetX,
+      y: event.clientY - origin.top - drag.offsetY,
+    }));
+  }
   const [tokenId, setTokenId] = useState<string | null>(selected ?? null);
   const [monsterKey, setMonsterKey] = useState(monsters[0].key);
   const [monsterCount, setMonsterCount] = useState(1);
@@ -680,6 +738,8 @@ export default function BoardTools({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [scene.marks, scene.id, selectedMarkId, tool, dm, previewTokenId, width, height, connected, socket, playerId, dm ? null : scene.tokens],
   );
+  const movableDmMenu = dm && dmMenu;
+  const positionedDmMenu = movableDmMenu && dmPanelPosition;
   const panel = (
     <div
       className="board-tools-panel"
@@ -708,9 +768,19 @@ export default function BoardTools({
       {dm && pagesOpen && (
         <section id="scene-page-menu" className="scene-page-menu" aria-label="Daftar scene">
           <header>
-            <div><strong>Scene</strong><p>Preview DM tidak memindahkan pemain.</p></div>
+            <div><strong>Scene</strong><p>{scenes.length}/{MAX_SCENES} scene · Preview DM tidak memindahkan pemain.</p></div>
             <button type="button" aria-label="Tutup menu scene" onClick={() => { setPagesOpen(false); pagesToggle.current?.focus(); }}><X size={18} /></button>
           </header>
+          <form onSubmit={event => {
+            event.preventDefault();
+            if (!connected || !name.trim() || scenes.length >= MAX_SCENES) return;
+            action({ type: "scene:create", name });
+            setName("");
+          }}>
+            <label>Scene baru<input value={name} maxLength={60} onChange={event => setName(event.target.value)} /></label>
+            <button type="submit" disabled={!connected || !name.trim() || scenes.length >= MAX_SCENES}>Buat scene</button>
+          </form>
+          {scenes.length >= MAX_SCENES && <p>Batas {MAX_SCENES} scene tercapai.</p>}
           <div className="scene-page-cards">
             {scenes.map(page => {
               const map = page.map && /^(?:https?:\/\/|\/uploads\/)/i.test(page.map) ? page.map : null;
@@ -801,10 +871,6 @@ export default function BoardTools({
               <button type="button" className="primary" disabled={!connected} onClick={() => { action({ type: "scene:publish" }); setSendPick([]); }}>Semua pemain ke sini</button>
             </div>
           </footer>
-          <form onSubmit={event => { event.preventDefault(); if (name.trim()) { action({ type: "scene:create", name }); setName(""); } }}>
-            <label>Scene baru<input value={name} maxLength={60} onChange={event => setName(event.target.value)} /></label>
-            <button type="submit" disabled={!connected || !name.trim() || scenes.length >= 20}>Buat scene</button>
-          </form>
           {error && <p role="alert">{error}</p>}
         </section>
       )}
@@ -824,10 +890,22 @@ export default function BoardTools({
         </div>
       )}
       {open && (
-        <div className="board-tools-body">
+        <div
+          ref={movableDmMenu ? dmPanel : undefined}
+          className={`board-tools-body${movableDmMenu ? " dm-board-tools" : ""}${positionedDmMenu ? " dm-board-tools-moved" : ""}`}
+          style={positionedDmMenu ? { left: positionedDmMenu.x, top: positionedDmMenu.y } : undefined}
+        >
           <header className="board-panel-heading">
-            <div>
-              <span>Meja permainan</span>
+            <div
+              className={movableDmMenu ? "dm-panel-handle" : undefined}
+              title={movableDmMenu ? "Seret untuk memindahkan panel DM. Klik dua kali untuk mengembalikan posisi." : undefined}
+              onPointerDown={movableDmMenu ? startDmPanelDrag : undefined}
+              onPointerMove={movableDmMenu ? moveDmPanel : undefined}
+              onLostPointerCapture={() => { dmPanelDrag.current = null; }}
+              onDoubleClick={movableDmMenu ? () => setDmPanelPosition(null) : undefined}
+            >
+              {movableDmMenu && <GripVertical size={17} aria-hidden="true" />}
+              <span>{movableDmMenu ? "Menu DM" : "Meja permainan"}</span>
               <strong>{scene.name}</strong>
             </div>
             <button

@@ -9,6 +9,8 @@ export const weathers = ['rain', 'storm', 'snow', 'fog', 'night', 'torch'] as co
 export type Weather = typeof weathers[number];
 export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; thread?: Thread; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
 export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
+export const canRotateToken = (token: Pick<BoardToken, 'ownerId' | 'movable' | 'minigame'>, playerId: string, dm: boolean) =>
+  !token.minigame && (dm || token.ownerId === playerId || token.movable === true);
 // Batas posisi (persen peta) untuk gambar peta/prop: boleh keluar dari tabel sampai 1,5× ukuran peta.
 export const PROP_MIN = -150, PROP_MAX = 250;
 // Gambar peta dan token minigame boleh ditaruh di luar tabel.
@@ -17,6 +19,7 @@ export const offTableAllowed = (t: { prop?: true; minigame?: string }) => !!t.pr
 export const offTable = (p: Point) => p.x < 0 || p.x > 100 || p.y < 0 || p.y > 100;
 export const seesToken = (t: BoardToken, scene: Scene, playerId: string) => (!!t.minigame && offTable(t)) || visible(t, scene, playerId);
 export const conditions = ['Prone', 'Poisoned', 'Stunned', 'Blinded', 'Restrained', 'Unconscious', 'Defeated'];
+export const MAX_SCENES = 50;
 export function newScene(name: string, id: string): Scene {
   return { id, name, map: null, tokens: [], grid: { columns: 20, distance: 5, unit: 'ft', diagonal: 'grid', width: 1200, height: 800, offsetX: 0, offsetY: 0 }, marks: [], fog: false, vision: false, daylight: true, combat: { active: false, round: 1, turn: 0, ids: [] } };
 }

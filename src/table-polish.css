@@ -113,6 +113,20 @@
 .app-shell .popover-heading strong { font-size: 17px; color: #f3e3bd; }
 .app-shell .message-meta strong { font-size: 14px; color: var(--tp-sand); }
 .app-shell .player-info strong, .app-shell .player-row strong { font-size: 15px; }
+.player-row > .party-member-remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid #ffb3a32e;
+  border-radius: 7px;
+  background: transparent;
+  color: #e8a394;
+}
+.player-row > .party-member-remove:hover:not(:disabled) { border-color: #e8a394; background: #e8a3941a; }
 .app-shell .empty-board h2 { font-size: 26px; color: #f3e3bd; }
 .app-shell .board-panel-heading span,
 .app-shell .chat-topline,

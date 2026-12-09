@@ -61,15 +61,11 @@ function createDie(die: DiceRoll['dice'][number], color: number) {
   return group;
 }
 
-export default function DiceScene({ roll, onComplete, zoom = 1, color = 0xf3e5cb }: { roll: DiceRoll; onComplete: () => void; zoom?: number; color?: number }) {
+export default function DiceScene({ roll, onComplete, color = 0xf3e5cb }: { roll: DiceRoll; onComplete: () => void; color?: number }) {
   const holder = useRef<HTMLDivElement>(null);
   const complete = useRef(onComplete);
   const [failed, setFailed] = useState(false);
   complete.current = onComplete;
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  const refresh = useRef<(() => void) | null>(null);
-  useEffect(() => { refresh.current?.(); }, [zoom]);
 
   useEffect(() => {
     const element = holder.current;
@@ -97,7 +93,7 @@ export default function DiceScene({ roll, onComplete, zoom = 1, color = 0xf3e5cb
       const width = Math.max(1, element.clientWidth), height = Math.max(1, element.clientHeight);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      const requestedRatio = Math.min(window.devicePixelRatio || 1, 2) * Math.max(.5, zoomRef.current);
+      const requestedRatio = Math.min(window.devicePixelRatio || 1, 2);
       const ratio = Math.min(requestedRatio, renderer.capabilities.maxTextureSize / Math.max(width, height), Math.sqrt(16000000 / (width * height)));
       renderer.setPixelRatio(ratio);
       renderer.setSize(width, height, false);
@@ -107,7 +103,6 @@ export default function DiceScene({ roll, onComplete, zoom = 1, color = 0xf3e5cb
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     element.appendChild(renderer.domElement);
     const observer = new ResizeObserver(resize); observer.observe(element); resize();
-    refresh.current = resize;
     let frame = 0, done = false;
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -137,8 +132,6 @@ export default function DiceScene({ roll, onComplete, zoom = 1, color = 0xf3e5cb
     const contextLost = (event: Event) => { event.preventDefault(); cancelAnimationFrame(frame); setFailed(true); complete.current(); };
     renderer.domElement.addEventListener('webglcontextlost', contextLost);
     return () => {
-      refresh.current = null;
-
       cancelAnimationFrame(frame); observer.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', contextLost);
       const materials = new Set<THREE.Material>();

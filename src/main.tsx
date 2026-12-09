@@ -3,10 +3,10 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from 'react-dom';
 import { io, type Socket } from "socket.io-client";
 import {
-  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
+  ChevronDown,
   Coffee,
   Compass,
   Crown,
@@ -61,7 +61,7 @@ const AnimatedDiceScene = lazy(() => import("./DiceScene"));
 const NaturalRollEffect = lazy(() => import("./NaturalRollEffect"));
 const BoardTools = lazy(() => import("./BoardTools"));
 const Minigames = lazy(() => import("./Minigames"));
-function DiceScene(props: { roll: DiceRoll; onComplete: () => void; zoom?: number; color?: number }) {
+function DiceScene(props: { roll: DiceRoll; onComplete: () => void; color?: number }) {
   const instant = localStorage.getItem("meja-dice-animation") === "off";
   useEffect(() => {
     if (instant) props.onComplete();
@@ -74,10 +74,25 @@ function DiceScene(props: { roll: DiceRoll; onComplete: () => void; zoom?: numbe
     </Suspense>
   );
 }
+function DiceOverlay({ children }: { children: React.ReactNode }) {
+  const layer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const overlay = layer.current;
+    if (!overlay?.showPopover) return;
+    overlay.showPopover();
+    return () => {
+      if (overlay.isConnected) overlay.hidePopover();
+    };
+  }, []);
+  return createPortal(
+    <div className="dice-animation" popover="manual" ref={layer}>{children}</div>,
+    document.body,
+  );
+}
 import type { Game } from '../server/minigames';
 import { gameCatalog } from '../server/game-catalog';
 import type { Character } from "../server/characters";
-import { blocksMovement, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, type BoardToken, type Scene } from "../server/tabletop";
+import { blocksMovement, canRotateToken, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, type BoardToken, type Scene } from "../server/tabletop";
 import { MinefieldLayer, MinefieldPanel, type MineBurst, type MineMode } from "./Minefield";
 import { pathCells, type Cell } from "../server/minefield";
 import { RuneAltarLayer, RuneAltarPanel } from "./RuneAltar";
@@ -85,6 +100,13 @@ import { RuneAltarLayer, RuneAltarPanel } from "./RuneAltar";
 const freeOf = (t?: { prop?: true; minigame?: string }) => (t?.prop ? true : t?.minigame ? ("edge" as const) : false);
 import type { DiceRoll } from "../server/dice-physics";
 import { randomId } from "./random-id";
+
+const MAP_MIN_ZOOM = 0.5;
+const MAP_MAX_ZOOM = 10;
+const TOKEN_ROTATION_STEP = 15;
+
+const rotationDegrees = (angle: number) => ((Math.round(angle) % 360) + 360) % 360;
+const pointerBearing = (x: number, y: number) => Math.atan2(y, x) * 180 / Math.PI;
 
 type Token = BoardToken;
 // Gambar token: putaran (non-prop; prop diputar di wadahnya) lalu cermin kiri-kanan.
@@ -153,6 +175,80 @@ const readIdentity = (id: string): Identity | null => {
 const Characters = lazy(() => import("./Characters"));
 const MonsterSheet = lazy(() => import("./MonsterSheet"));
 
+function fitLobbyNamePicker(element: HTMLDetailsElement) {
+  if (!element.open) return;
+  const rect = element.getBoundingClientRect();
+  const below = window.innerHeight - rect.bottom - 16;
+  const above = rect.top - 16;
+  const opensUp = below < 150 && above > below;
+  element.dataset.opensUp = String(opensUp);
+  element.style.setProperty("--lobby-menu-height", `${Math.max(0, Math.min(232, opensUp ? above : below))}px`);
+}
+
+function LobbyNamePicker({ names, name, disabled, onSelect }: {
+  names: string[]; name: string; disabled: boolean; onSelect: (name: string) => void;
+}) {
+  const picker = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const element = picker.current;
+      if (element?.open && event.target instanceof Node && !element.contains(event.target)) element.open = false;
+    };
+    const fit = () => { if (picker.current) fitLobbyNamePicker(picker.current); };
+    document.addEventListener("pointerdown", closeOutside);
+    window.addEventListener("resize", fit);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("resize", fit);
+    };
+  }, []);
+
+  return (
+    <details className="lobby-name-picker" ref={picker} onToggle={event => fitLobbyNamePicker(event.currentTarget)}
+      onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}
+      onKeyDown={event => {
+        if (disabled) return;
+        const panel = event.currentTarget;
+        if (event.key === "Escape" && panel.open) {
+          event.preventDefault();
+          event.stopPropagation();
+          panel.open = false;
+          trigger.current?.focus();
+          return;
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && (!panel.open || (event.key !== "Home" && event.key !== "End"))) return;
+        event.preventDefault();
+        panel.open = true;
+        const buttons = [...panel.querySelectorAll("button")];
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+          : event.key === "ArrowDown" ? (index + 1) % buttons.length : (index <= 0 ? buttons.length - 1 : index - 1);
+        buttons[next]?.focus();
+      }}>
+      <summary ref={trigger} aria-disabled={disabled} onClick={event => { if (disabled) event.preventDefault(); }}>
+        <Users size={16} aria-hidden="true" /> Pilih nama <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <ul aria-label="Daftar nama pemain">
+        {names.map(playerName => (
+          <li key={playerName}>
+            <button type="button" disabled={disabled} aria-current={name === playerName ? true : undefined} onClick={() => {
+              onSelect(playerName);
+              if (picker.current) picker.current.open = false;
+              trigger.current?.focus();
+            }}>
+              {playerName}{name === playerName && <Check size={15} aria-hidden="true" />}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function App() {
   const [roomId, setRoomId] = useState(getRoomId);
   const [room, setRoom] = useState<Room | null>(null);
@@ -162,6 +258,8 @@ function App() {
   const [isDM, setIsDM] = useState(false);
   const [connected, setConnected] = useState(false);
   const [name, setName] = useState("");
+  const [lobbyNames, setLobbyNames] = useState<string[]>([]);
+  const [lobbyVersion, setLobbyVersion] = useState(0);
   const [tokenScreen, setTokenScreen] = useState<string[]>([]);
   const [joinCode, setJoinCode] = useState(getRoomId);
   const [mode] = useState<"create">("create");
@@ -183,6 +281,7 @@ function App() {
   const [openMinigame, setOpenMinigame] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [sidebar, setSidebar] = useState<"chat" | "players">("chat");
+  const [removingMember, setRemovingMember] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => !embedded && window.innerWidth >= 900);
   // Dua meja (GM): meja bawah menampilkan scene kedua di bawah meja utama; menu tetap satu untuk meja atas.
   const [dualScene, setDualScene] = useState<string | null>(null);
@@ -303,12 +402,6 @@ function App() {
       y: Math.round(Math.max(0, Math.min(y, area.clientHeight - panel.offsetHeight))),
     };
   };
-  useEffect(() => {
-    if (!combatOrderPos) return;
-    const keepInside = () => setCombatOrderPos((pos) => (pos ? clampCombatOrder(pos.x, pos.y) : pos));
-    window.addEventListener("resize", keepInside);
-    return () => window.removeEventListener("resize", keepInside);
-  }, [!!combatOrderPos]);
   function startCombatDrag(event: React.PointerEvent<HTMLButtonElement>) {
     if (event.button !== 0 || !combatOrderRef.current) return;
     const rect = combatOrderRef.current.getBoundingClientRect();
@@ -357,7 +450,32 @@ function App() {
   const combatants = activeScene?.combat.active
     ? activeScene.combat.ids.map((id) => activeScene.tokens.find((token) => token.id === id)).filter((token): token is Token => !!token)
     : [];
+  const hasCombatants = combatants.length > 0;
   const combatTurn = activeScene?.combat.turn ?? -1;
+  const [advancingCombat, setAdvancingCombat] = useState(false);
+  useEffect(() => {
+    const panel = combatOrderRef.current;
+    const area = panel?.offsetParent;
+    if (!combatOrderPos || !panel || !area) return;
+    const observer = new ResizeObserver(() => setCombatOrderPos((pos) => {
+      if (!pos) return pos;
+      const next = clampCombatOrder(pos.x, pos.y);
+      return next.x === pos.x && next.y === pos.y ? pos : next;
+    }));
+    observer.observe(panel);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [!!combatOrderPos, hasCombatants]);
+  function advanceCombat() {
+    const socket = socketRef.current;
+    if (!isDM || !connected || !socket || !activeScene?.combat.active || advancingCombat) return;
+    setAdvancingCombat(true);
+    setError("");
+    socket.timeout(5000).emit("tabletop:action", { type: "combat:next", sceneId: activeScene.id }, (timeout: Error | null, result?: { error?: string }) => {
+      setAdvancingCombat(false);
+      if (timeout || result?.error) setError(result?.error || "Pergantian giliran belum terkonfirmasi.");
+    });
+  }
   // Tirai transisi saat DM mengganti scene. Tidak muncul saat pertama kali masuk room.
   const [sceneCurtain, setSceneCurtain] = useState<{ id: string; name: string } | null>(null);
   const lastSceneId = useRef<string | undefined>(undefined);
@@ -367,6 +485,7 @@ function App() {
     lastSceneId.current = id;
   }, [activeScene?.id]);
   const nextCombatant = combatants.length > 1 ? combatants[(combatTurn + 1) % combatants.length] : undefined;
+  const nextCombatantLabel = nextCombatant && <small>Berikutnya: {nextCombatant.name || "Tanpa nama"}</small>;
   const displayMap = activeScene?.map;
   const columns = activeScene?.grid.columns ?? 20;
   const selectedToken = room?.tokens.find((token) => token.id === selected);
@@ -379,6 +498,7 @@ function App() {
     : [];
   useEffect(() => { setAltarPick(false); }, [activeScene?.id, activeScene?.runeAltar?.armed]);
   const canEditSelected = selectedToken && (isDM || selectedToken.ownerId === identity?.playerId);
+  const canRotateSelected = selectedToken && canRotateToken(selectedToken, identity?.playerId ?? "", isDM);
   // Stat block yang sedang terbuka ikut pindah ke monster lain yang dipilih DM.
   useEffect(() => {
     if (monsterSheet && selectedToken?.monster && selectedToken.id !== monsterSheet) setMonsterSheet(selectedToken.id);
@@ -398,7 +518,7 @@ function App() {
   // Q/E memutar token terpilih 15° (hanya token yang boleh diubah).
   const rotateHotkeyRef = useRef((_step: number) => {});
   rotateHotkeyRef.current = (step: number) => {
-    if (!canEditSelected || !selectedToken || selectedToken.minigame) return;
+    if (!connected || !canRotateSelected || !selectedToken) return;
     turnToken(selectedToken.id, (selectedToken.rotation ?? 0) + step, true);
   };
   // R mencerminkan token terpilih (kiri-kanan). Tanpa token terpilih, R tetap membuka penggaris.
@@ -437,6 +557,7 @@ function App() {
     setPan({ x: 0, y: 0 });
     setMovement(null);
     dragging.current = null;
+    turningToken.current = null;
     copiedToken.current = null;
   }, [room?.activeSceneId]);
   // One floating panel at a time: announce ours, close ours when another opens.
@@ -457,7 +578,7 @@ function App() {
       else if (key === "h") setMapTool("pan");
       else if (key === "g") toggleGridRef.current();
       else if (key === "d") { setDiceOpen((value) => !value); setToolsOpen(false); }
-      else if (key === "q" || key === "e") rotateHotkeyRef.current(key === "e" ? 15 : -15);
+      else if (key === "q" || key === "e") rotateHotkeyRef.current(key === "e" ? TOKEN_ROTATION_STEP : -TOKEN_ROTATION_STEP);
     };
     window.addEventListener("keydown", hotkeys);
     return () => window.removeEventListener("keydown", hotkeys);
@@ -536,16 +657,28 @@ function App() {
     const socket = io();
     socketRef.current = socket;
 
+    const memberRemoved = () => {
+      if (readIdentity(roomId)?.playerId === identity.playerId) localStorage.removeItem(identityKey(roomId));
+      history.replaceState({}, "", location.pathname);
+      setConnected(false);
+      setIsDM(false);
+      setRoom(null);
+      setRoomId("");
+      setIdentity(null);
+      setError("DM telah menghapus keanggotaanmu dari campaign ini.");
+    };
     const join = () =>
       socket.emit(
         "room:join",
         { roomId, ...identity, ...(viewScene.current ? { view: viewScene.current } : {}) },
-        (result: { ok?: boolean; isDM?: boolean; error?: string }) => {
+        (result: { ok?: boolean; isDM?: boolean; error?: string; removed?: boolean }) => {
           if (result.ok) {
             socket.emit("room:patches");
             setConnected(true);
             setIsDM(!!result.isDM);
             setError("");
+          } else if (result.removed) {
+            memberRemoved();
           } else {
             setConnected(false);
             setError(result.error || "Tidak dapat masuk ke ruang.");
@@ -554,6 +687,7 @@ function App() {
       );
     const rollTimers = new Set<number>();
     socket.on("connect", join);
+    socket.on("member:removed", memberRemoved);
     socket.on("disconnect", () => setConnected(false));
     socket.on(
       "dice:animation",
@@ -744,6 +878,27 @@ function App() {
     setError("");
   };
 
+  function removeMember(member: Room["members"][number]) {
+    const socket = socketRef.current;
+    if (!isDM || !connected || !identity || !socket || removingMember || member.dm || member.id === identity.playerId) return;
+    if (!window.confirm(`Hapus ${member.name} dari campaign? Token, karakter, isi Gudang Token, dan data terkait akan dihapus. Ronde minigame yang melibatkannya akan direset. Penghapusan ini tidak bisa dibatalkan.`)) return;
+    setRemovingMember(member.id);
+    socket.timeout(5000).emit("member:remove", member.id, (timeout: Error | null, result?: { error?: string }) => {
+      setRemovingMember(null);
+      if (timeout || result?.error) setError(result?.error || "Penghapusan anggota belum terkonfirmasi.");
+    });
+  }
+
+  useEffect(() => {
+    if (roomId && identity) return;
+    const controller = new AbortController();
+    void fetch("/api/hero-lobby/members", { signal: controller.signal })
+      .then(response => response.ok ? response.json() as Promise<{ names: string[] }> : { names: [] })
+      .then(({ names }) => { if (!controller.signal.aborted) setLobbyNames(names); })
+      .catch(() => { if (!controller.signal.aborted) setLobbyNames([]); });
+    return () => controller.abort();
+  }, [roomId, identity, lobbyVersion]);
+
   async function enter() {
     if (!name.trim()) {
       setError("Masukkan nama panggilanmu dulu.");
@@ -783,6 +938,8 @@ function App() {
       const response = await fetch("/api/hero-lobby/reset", { method: "POST" });
       if (!response.ok) throw new Error("Session gagal di-reset.");
       localStorage.removeItem(identityKey("AGEOFHEROES"));
+      setLobbyNames([]);
+      setLobbyVersion(version => version + 1);
       setError("Session di-reset. Orang berikutnya yang START GAME menjadi DM.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Session gagal di-reset.");
@@ -1103,7 +1260,7 @@ function App() {
   // Putar token: tampilan lokal langsung berubah (termasuk arah cahaya lancip), server dikirimi tiap ~80 ms.
   const lastTokenTurn = useRef(0);
   function turnToken(id: string, rotation: number, final: boolean) {
-    const deg = ((Math.round(rotation) % 360) + 360) % 360;
+    const deg = rotationDegrees(rotation);
     setRoom((current) => {
       if (!current) return current;
       const turn = (t: Token) => {
@@ -1134,15 +1291,46 @@ function App() {
       if (timeout || result?.error) setError(result?.error || "Token gagal dicerminkan.");
     });
   }
-  const turningToken = useRef<string | null>(null);
-  function rotationFromPointer(event: React.PointerEvent, tokenEl: HTMLElement, free: boolean) {
-    const box = tokenEl.getBoundingClientRect();
-    const deg = (Math.atan2(event.clientY - (box.top + box.height / 2), event.clientX - (box.left + box.width / 2)) * 180) / Math.PI + 90;
-    return free ? deg : Math.round(deg / 15) * 15;
+  const turningToken = useRef<{
+    id: string; pointerId: number; x: number; y: number; centerX: number; centerY: number;
+    bearing: number; rotation: number; last: number | null;
+  } | null>(null);
+  function startTokenRotation(event: React.PointerEvent<HTMLSpanElement>, token: Token) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const box = event.currentTarget.parentElement!.getBoundingClientRect();
+    const x = event.clientX, y = event.clientY;
+    const centerX = box.left + box.width / 2, centerY = box.top + box.height / 2;
+    event.stopPropagation();
+    turningToken.current = { id: token.id, pointerId: event.pointerId, x, y, centerX, centerY,
+      bearing: pointerBearing(x - centerX, y - centerY), rotation: token.rotation ?? 0, last: null };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function updateTokenRotation(event: React.PointerEvent<HTMLSpanElement>, final: boolean) {
+    const drag = turningToken.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    if (final) turningToken.current = null;
+    if (drag.last === null && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+    const dx = event.clientX - drag.centerX, dy = event.clientY - drag.centerY;
+    if (Math.hypot(dx, dy) >= 6) {
+      const delta = pointerBearing(dx, dy) - drag.bearing;
+      const offset = event.shiftKey ? delta : Math.round(delta / TOKEN_ROTATION_STEP) * TOKEN_ROTATION_STEP;
+      const next = rotationDegrees(drag.rotation + offset);
+      if (next !== (drag.last ?? drag.rotation)) drag.last = next;
+      else if (!final) return;
+    } else if (!final) return;
+    if (drag.last !== null) turnToken(drag.id, drag.last, final);
+  }
+  function cancelTokenRotation(event: React.PointerEvent<HTMLSpanElement>) {
+    const drag = turningToken.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    turningToken.current = null;
+    if (drag.last !== null) turnToken(drag.id, drag.last, true);
   }
 
   function changeZoom(next: number, clientX?: number, clientY?: number) {
-    const clamped = Math.max(0.5, Math.min(8, Math.round(next * 100) / 100));
+    const clamped = Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, Math.round(next * 100) / 100));
     const previous = zoomRef.current;
     if (clamped === previous) return;
     if (clientX !== undefined && clientY !== undefined && boardRef.current) {
@@ -1191,8 +1379,6 @@ function App() {
   // dari ~1/3 lebar token di layar, supaya tidak menutupi token kecil saat zoom out atau di peta yang luas.
   const badgeScaleFor = (size = 1) => Math.min(1 / zoom, ((canvasWidth * size) / columns) * 0.34 / 18);
   // Label nama boleh sedikit lebih lebar dari token, tapi tidak boleh tetap besar saat token mengecil (nama saling tumpuk).
-  // Tombol putar: maksimal ~80% lebar token di layar, tapi minimal 14 px supaya tetap bisa diklik.
-  const handleScaleFor = (size = 1) => Math.max(14 / 22 / zoom, Math.min(1 / zoom, ((canvasWidth * size) / columns) * 0.8 / 22));
   const labelScaleFor = (size = 1) => Math.min(1 / zoom, ((canvasWidth * size) / columns) / 34);
   // Tombol panah: geser token terpilih (atau seluruh grup) satu kotak grid.
   arrowMoveRef.current = (dx: number, dy: number) => {
@@ -1223,18 +1409,24 @@ function App() {
             <h1>THE AGE<br /><em>OF HEROES</em></h1>
             <p>ENTER THE ADVENTURE</p>
           </div>
-          <div className="game-start-entry">
-            <label>
+          <form className="game-start-entry" onSubmit={event => { event.preventDefault(); if (!busy) void enter(); }}>
+            <label className="lobby-name-label">
               PLAYER NAME
-              <input maxLength={24} placeholder="Masukkan namamu" value={name} onChange={(e) => setName(e.target.value)} />
+              <span className="lobby-name-field">
+                <UserRound size={17} aria-hidden="true" />
+                <input maxLength={24} placeholder="Masukkan namamu" value={name} onChange={event => setName(event.target.value)} />
+              </span>
             </label>
-            <button className="submit-button game-start-button" disabled={busy} onClick={() => void enter()}>
+            {lobbyNames.length > 0 && (
+              <LobbyNamePicker names={lobbyNames} name={name} disabled={busy} onSelect={setName} />
+            )}
+            <button type="submit" className="submit-button game-start-button" disabled={busy}>
               {busy ? "STARTING…" : "START GAME"} <ArrowRight size={18} />
             </button>
-            <button className="game-start-reset" disabled={busy} onClick={() => void resetSession()}>
+            <button type="button" className="game-start-reset" disabled={busy} onClick={() => void resetSession()}>
               RESET SESSION / CLAIM DM AGAIN
             </button>
-          </div>
+          </form>
           {error && <div className="form-error">{error}</div>}
         </section>
       </main>
@@ -1339,28 +1531,28 @@ function App() {
         </Suspense>
       )}
       </div>
-      {diceAnimations.length > 0 && boardRef.current && createPortal(
-        <div className="dice-animation">
+      {diceAnimations.length > 0 && (
+        <DiceOverlay>
           {diceAnimations.map((animation) => (
             <div className={`dice-animation-card ${animation.revealed ? "revealed" : ""}`} key={animation.id}>
               <div className="dice-animation-heading">
                 <span>{animation.name} melempar d{animation.roll.sides}</span>
                 {animation.revealed && <button onClick={() => finishAnimation(animation.id)} aria-label="Tutup hasil dadu"><X size={20} /></button>}
               </div>
-              {createPortal(<div className="map-dice-layer"><DiceScene
-                zoom={zoom}
-                key={animation.id}
-                roll={animation.roll}
-                color={animation.color}
-                onComplete={() => setDiceAnimations((current) => current.map((item) => item.id === animation.id ? { ...item, revealed: true, revealedAt: item.revealedAt ?? Date.now() } : item))}
-              /></div>, mapRef.current || boardRef.current!)}
+              <div className="dice-roll-stage">
+                <DiceScene
+                  roll={animation.roll}
+                  color={animation.color}
+                  onComplete={() => setDiceAnimations((current) => current.map((item) => item.id === animation.id ? { ...item, revealed: true, revealedAt: item.revealedAt ?? Date.now() } : item))}
+                />
+              </div>
               {animation.revealed && diceEffects && <Suspense fallback={null}>
                 <NaturalRollEffect rollId={animation.id} sides={animation.roll.sides} values={animation.roll.values} />
               </Suspense>}
               {animation.revealed && <div className="dice-outcome" role="status" aria-live="polite"><span>Hasil lemparan</span><strong>{animation.roll.total}</strong><p>{animation.text}</p></div>}
             </div>
           ))}
-        </div>, boardRef.current
+        </DiceOverlay>
       )}
       <div className={`workspace ${panelOpen ? "panel-visible" : ""}`}>
         {room?.shownImage && imageOpen && (
@@ -1370,14 +1562,6 @@ function App() {
           </div>
         )}
         <nav className="tabletop-rail" aria-label="Alat meja">
-          <button
-            className="rail-menu"
-            title="Keluar ke beranda"
-            onClick={() => navigate("", null)}
-          >
-            <ArrowLeft size={19} /><span className="rail-label">Keluar</span>
-          </button>
-          <div className="rail-separator" />
           <button
             className={`rail-mode${mapTool === "select" ? " active" : ""}`}
             aria-pressed={mapTool === "select"}
@@ -1658,34 +1842,19 @@ function App() {
                     title={token.name}
                   >
                     {token.minigame ? <div className="minigame-token-mark" aria-hidden="true">{isDM ? gameCatalog[token.minigame].mark : '?'}</div> : <img src={token.image} alt={token.name} loading="lazy" decoding="async" style={tokenImageTransform(token)} />}
-                    {selected === token.id && group.length < 2 && !token.minigame && (isDM || token.ownerId === identity.playerId) && mapTool === "select" && (
+                    {connected && selected === token.id && group.length < 2 && canRotateSelected && mapTool === "select" && (
                       <span
                         className="token-rotate-handle"
-                        role="slider"
-                        aria-label={`Putar ${token.name}`}
-                        aria-valuenow={token.rotation ?? 0}
+                        aria-hidden="true"
                         title="Seret untuk memutar (Shift: bebas) · Q/E memutar 15° · R mencerminkan"
-                        style={{ transform: `translateX(-50%) scale(${handleScaleFor(token.size)})` }}
+                        style={{ bottom: `calc(100% + ${6 / zoom}px)`, transform: `translateX(-50%) scale(${1 / zoom})` }}
                         onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => {
-                          if (e.button !== 0) return;
-                          e.stopPropagation();
-                          turningToken.current = token.id;
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                        }}
-                        onPointerMove={(e) => {
-                          if (turningToken.current !== token.id) return;
-                          e.stopPropagation();
-                          turnToken(token.id, rotationFromPointer(e, e.currentTarget.parentElement as HTMLElement, e.shiftKey), false);
-                        }}
-                        onPointerUp={(e) => {
-                          if (turningToken.current !== token.id) return;
-                          e.stopPropagation();
-                          turningToken.current = null;
-                          turnToken(token.id, rotationFromPointer(e, e.currentTarget.parentElement as HTMLElement, e.shiftKey), true);
-                        }}
-                        onPointerCancel={(e) => { e.stopPropagation(); turningToken.current = null; }}
-                      ><RotateCw size={12} /></span>
+                        onPointerDown={(e) => startTokenRotation(e, token)}
+                        onPointerMove={(e) => updateTokenRotation(e, false)}
+                        onPointerUp={(e) => updateTokenRotation(e, true)}
+                        onPointerCancel={cancelTokenRotation}
+                        onLostPointerCapture={cancelTokenRotation}
+                      ><RotateCw size={15} /></span>
                     )}
                     {isDM && !!token.maxHp && (() => {
                       const hpPct = ((token.hp ?? 0) / token.maxHp) * 100;
@@ -1748,9 +1917,17 @@ function App() {
               </div>
             )}
           </div>
-          {!!combatants.length && <section ref={combatOrderRef} className={`combat-order ${combatOrderOpen ? '' : 'collapsed'} ${combatOrderPos ? 'moved' : ''}`} style={combatOrderPos ? { left: combatOrderPos.x, top: combatOrderPos.y } : undefined} aria-label={`Urutan combat ronde ${activeScene?.combat.round}`}>
+          {hasCombatants && <section ref={combatOrderRef} className={`combat-order ${combatOrderOpen ? '' : 'collapsed'} ${combatOrderPos ? 'moved' : ''}`} style={combatOrderPos ? { left: combatOrderPos.x, top: combatOrderPos.y } : undefined} aria-label={`Urutan combat ronde ${activeScene?.combat.round}`}>
             <button className="combat-order-handle" aria-expanded={combatOrderOpen} title="Seret untuk memindahkan, klik untuk menciutkan" onPointerDown={startCombatDrag} onPointerMove={moveCombatDrag} onPointerUp={endCombatDrag} onPointerCancel={endCombatDrag} onDoubleClick={() => { setCombatOrderPos(null); try { localStorage.removeItem("meja-combat-order-pos"); } catch { /* abaikan */ } }} onClick={() => { if (combatDragged.current) { combatDragged.current = false; return; } setCombatOrderOpen((open) => !open); }}><em className="combat-round-label"><GripVertical size={12} aria-hidden="true" />RONDE <b key={activeScene?.combat.round} className="combat-round-number">{activeScene?.combat.round}</b></em> <span>{combatOrderOpen ? '−' : '+'}</span></button>
-            {combatOrderOpen && <><ol className="combat-turn-track" style={{ ["--count" as string]: combatants.length, ["--turn" as string]: Math.max(combatTurn, 0) }}>{combatants.map((token, index) => <li key={token.id} className={index === combatTurn ? 'current' : ''}>{index + 1}. {token.name || "Tanpa nama"}</li>)}</ol>{nextCombatant && <small>Berikutnya: {nextCombatant.name || "Tanpa nama"}</small>}</>}
+            {combatOrderOpen && <>
+              <ol className="combat-turn-track" style={{ ["--count" as string]: combatants.length, ["--turn" as string]: Math.max(combatTurn, 0) }}>{combatants.map((token, index) => <li key={token.id} className={index === combatTurn ? 'current' : ''}>{index + 1}. {token.name || "Tanpa nama"}</li>)}</ol>
+              {isDM ? <div className="combat-order-footer">
+                {nextCombatantLabel}
+                <button type="button" className="combat-next-turn" aria-label="Giliran selanjutnya" disabled={!connected || advancingCombat} onClick={advanceCombat}>
+                  Selanjutnya <ArrowRight size={13} aria-hidden="true" />
+                </button>
+              </div> : nextCombatantLabel}
+            </>}
           </section>}
           {activeScene && (
             <Suspense fallback={null}>
@@ -1801,7 +1978,7 @@ function App() {
           <div className="map-controls">
             <button
               title="Perbesar peta"
-              disabled={!room?.map || zoom >= 8}
+              disabled={!room?.map || zoom >= MAP_MAX_ZOOM}
               onClick={() => changeZoom(zoom * 1.25)}
             >
               <Plus size={18} />
@@ -1811,8 +1988,8 @@ function App() {
               aria-label="Zoom peta"
               title="Zoom peta"
               type="range"
-              min="50"
-              max="800"
+              min={MAP_MIN_ZOOM * 100}
+              max={MAP_MAX_ZOOM * 100}
               step="1"
               value={Math.round(zoom * 100)}
               disabled={!room?.map}
@@ -1820,7 +1997,7 @@ function App() {
             />
             <button
               title="Perkecil peta"
-              disabled={!room?.map || zoom <= 0.5}
+              disabled={!room?.map || zoom <= MAP_MIN_ZOOM}
               onClick={() => changeZoom(zoom / 1.25)}
             >
               <Minus size={18} />
@@ -1964,7 +2141,7 @@ function App() {
               </div>
             </div>
           )}
-          {canEditSelected && selectedToken && (
+          {selectedToken && (canEditSelected || (canRotateSelected && group.length < 2)) && (
             <div className="token-quick" role="dialog" aria-label={`Pengaturan ${selectedToken.name || "token"}`}>
               {(() => {
                 const send = (patch: Record<string, unknown>, failMsg: string, ids = [selectedToken.id]) => {
@@ -1974,10 +2151,11 @@ function App() {
                     });
                 };
                 const single = group.length < 2;
-                const named = !selectedToken.minigame && !selectedToken.prop && single;
+                const named = canEditSelected && !selectedToken.minigame && !selectedToken.prop && single;
                 const visionScene = isDM && named ? activeScene : undefined;
                 const baseName = selectedToken.name.replace(/\s+\d+$/, "");
                 const maxSize = selectedToken.prop ? 80 : 6;
+                const rotation = selectedToken.rotation ?? 0;
                 const savable = !selectedToken.minigame && !selectedToken.prop && selectedToken.image && !(room?.library || []).some((item) => item.image === selectedToken.image && item.ownerId === selectedToken.ownerId);
                 return <>
                   <div className="tq-head">
@@ -2000,7 +2178,7 @@ function App() {
                     ) : (
                       <strong className="tq-title">{single ? selectedToken.name || "Tanpa nama" : `${group.length} token dipilih`}</strong>
                     )}
-                    <label className="tq-size" title="Ukuran token dalam kotak grid">
+                    {canEditSelected && <label className="tq-size" title="Ukuran token dalam kotak grid">
                       <input
                         id="token-size"
                         aria-label="Ukuran token dalam kotak grid"
@@ -2016,11 +2194,37 @@ function App() {
                         }}
                       />
                       kotak
-                    </label>
+                    </label>}
                     <button type="button" className="tq-close" aria-label="Tutup" title="Tutup (Esc)" onClick={() => { setSelected(null); setGroup([]); }}><X size={14} /></button>
                   </div>
+                  {single && canRotateSelected && (
+                    <div className="tq-rotation" role="group" aria-label="Rotasi token">
+                      <span>Putar</span>
+                      <button type="button" className="tq-chip" disabled={!connected} aria-label="Putar 15 derajat ke kiri" title="Putar 15° ke kiri (Q)" onClick={() => turnToken(selectedToken.id, rotation - TOKEN_ROTATION_STEP, true)}>
+                        <RotateCcw size={14} aria-hidden="true" /> −15°
+                      </button>
+                      <label className="tq-rotation-angle">
+                        <input key={`${selectedToken.id}/${rotation}`} type="number" step="1" defaultValue={rotation} aria-label="Sudut rotasi token" title="Masukkan sudut rotasi. Enter menyimpan." disabled={!connected}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.currentTarget.blur();
+                            if (e.key === "Escape") { e.stopPropagation(); e.currentTarget.value = String(rotation); e.currentTarget.blur(); }
+                          }}
+                          onBlur={(e) => {
+                            const value = e.currentTarget.valueAsNumber;
+                            const next = Number.isFinite(value) ? rotationDegrees(value) : rotation;
+                            e.currentTarget.value = String(next);
+                            if (next !== rotation) turnToken(selectedToken.id, next, true);
+                          }}
+                        /> °
+                      </label>
+                      <button type="button" className="tq-chip" disabled={!connected} aria-label="Putar 15 derajat ke kanan" title="Putar 15° ke kanan (E)" onClick={() => turnToken(selectedToken.id, rotation + TOKEN_ROTATION_STEP, true)}>
+                        <RotateCw size={14} aria-hidden="true" /> +15°
+                      </button>
+                      <button type="button" className="tq-chip" disabled={!connected || rotation === 0} aria-label="Reset rotasi ke nol derajat" title="Kembalikan rotasi ke 0°" onClick={() => turnToken(selectedToken.id, 0, true)}>Reset</button>
+                    </div>
+                  )}
                   {group.length > 1 && <p className="tq-note">Seret salah satu untuk memindahkan semua · Delete menghapus · Esc melepas</p>}
-                  {(isDM || savable) && (
+                  {canEditSelected && (isDM || savable) && (
                     <div className="tq-chips">
                       {isDM && !selectedToken.prop && (
                         <button type="button" className="tq-chip danger" disabled={!connected} aria-pressed={!!selectedToken.dead} title={selectedToken.dead ? "Batalkan status Dead" : "Tandai Dead"} onClick={() => send({ dead: !selectedToken.dead }, "Status Dead gagal diperbarui.")}>
@@ -2033,7 +2237,7 @@ function App() {
                         </button>
                       )}
                       {isDM && !selectedToken.minigame && single && (
-                        <button type="button" className="tq-chip" disabled={!connected} aria-pressed={!!selectedToken.movable} title="Semua pemain bisa menggeser token ini (mis. peti, kereta, NPC tawanan)" onClick={() => send({ movable: !selectedToken.movable }, "Pengaturan token gagal disimpan.")}>
+                        <button type="button" className="tq-chip" disabled={!connected} aria-pressed={!!selectedToken.movable} title="Semua pemain bisa menggeser dan memutar token ini (mis. peti, kereta, NPC tawanan)" onClick={() => send({ movable: !selectedToken.movable }, "Pengaturan token gagal disimpan.")}>
                           <Hand size={13} /> Digeser semua
                         </button>
                       )}
@@ -2074,7 +2278,7 @@ function App() {
                         onChange={(patch) => send(patch, "Pengaturan pandangan atau cahaya gagal disimpan.")} />
                     </section>
                   )}
-                  {!selectedToken.minigame && single && (
+                  {canEditSelected && !selectedToken.minigame && single && (
                     <div className="tq-image">
                       <label className={`tq-chip tq-pick${!connected || uploading ? " disabled" : ""}`} title="Unggah gambar baru untuk token ini">
                         <ImageIcon size={13} /> Ganti gambar
@@ -2394,6 +2598,12 @@ function App() {
                       </button>
                     )}
                     {member.dm && <Crown size={17} className="crown" />}
+                    {isDM && !member.dm && member.id !== identity.playerId && (
+                      <button type="button" className="party-member-remove" disabled={!connected || !!removingMember}
+                        aria-label={`Hapus anggota ${member.name}`} title={`Hapus ${member.name} dari campaign`} onClick={() => removeMember(member)}>
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

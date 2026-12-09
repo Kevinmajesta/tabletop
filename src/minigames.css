@@ -5,6 +5,9 @@
 .minigames h3 { margin: 0 0 12px; }
 .minigames p { font-size: 14px; }
 .minigame-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.minigame-dialog.audio-test-dialog { width: min(380px, calc(100vw - 36px)); }
+.audio-test-player { margin-top: 16px; }
+.audio-test-player button { width: 100%; }
 .minigame-actions label { flex: 1 1 180px; }
 .minigame-token-list { display: grid; gap: 7px; }
 .minigame-token-list > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }

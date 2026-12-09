@@ -64,20 +64,37 @@
   text-align: left;
 }
 .game-start .game-start-entry { text-align: left; }
-.game-start .game-start-entry label { text-align: left; color: var(--mute); font-size: 12px; letter-spacing: 4px; }
-.game-start .game-start-entry input {
+.game-start .lobby-name-label { display: block; text-align: left; color: var(--mute); font-size: 11px; letter-spacing: .18em; }
+.game-start .lobby-name-field,
+.game-start .lobby-name-picker > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
   min-height: 46px;
   margin-top: 6px;
-  padding: 0 14px;
+  padding: 0 13px;
+  border: 1px solid #d6c7a14d;
+  border-radius: 7px;
+  background: #1a1713;
   color: var(--ink);
-  font-size: 16px;
-  text-align: left;
-  background: #111110cc;
-  border: 1px solid #d6c7a140;
-  border-radius: 2px;
 }
-.game-start .game-start-entry input::placeholder { color: #8c8a84; }
-.game-start .game-start-entry input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px #d6c7a11f; outline: 0; }
+.game-start .lobby-name-field input { flex: 1; width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font-size: 15px; text-align: left; outline: none; }
+.game-start .lobby-name-field input::placeholder { color: #a59e91; }
+.game-start .lobby-name-field svg, .game-start .lobby-name-picker summary svg { flex: none; color: #cdb68e; }
+.game-start .lobby-name-field:focus-within, .game-start .lobby-name-picker summary:focus-visible { border-color: var(--teal); box-shadow: 0 0 0 3px #d6c7a12b; outline: none; }
+.game-start .lobby-name-picker { position: relative; margin-top: 8px; }
+.game-start .lobby-name-picker > summary { margin: 0; background: #201b15; font-size: 13px; list-style: none; cursor: pointer; }
+.game-start .lobby-name-picker > summary::-webkit-details-marker { display: none; }
+.game-start .lobby-name-picker > summary svg:last-child { margin-left: auto; }
+.game-start .lobby-name-picker[open] > summary, .game-start .lobby-name-picker > summary:hover { border-color: #b59a6d; }
+.game-start .lobby-name-picker[open] > summary svg:last-child { transform: rotate(180deg); }
+.game-start .lobby-name-picker > summary[aria-disabled=true] { opacity: .55; cursor: default; }
+.game-start .lobby-name-picker ul { position: absolute; inset: calc(100% + 6px) 0 auto; z-index: 3; max-height: var(--lobby-menu-height, 190px); margin: 0; padding: 5px; overflow-y: auto; list-style: none; border: 1px solid #9b8155; border-radius: 8px; background: #211b15; scrollbar-width: thin; scrollbar-color: #8b7150 #211b15; box-shadow: 0 12px 32px #000a; }
+.game-start .lobby-name-picker[data-opens-up=true] ul { inset: auto 0 calc(100% + 6px); }
+.game-start .lobby-name-picker li > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 6px 9px; border: 0; border-radius: 4px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; }
+.game-start .lobby-name-picker li > button:hover, .game-start .lobby-name-picker li > button:focus-visible, .game-start .lobby-name-picker li > button[aria-current] { background: #59452e; color: #fff1d5; }
+.game-start .lobby-name-picker li > button:focus-visible { outline: 2px solid #cdb68e; outline-offset: -2px; }
 .game-start .game-start-entry .game-start-button {
   width: 100%;
   margin-top: clamp(12px, 2.4dvh, 20px);

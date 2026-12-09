@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { io } from 'socket.io-client';
 
-test('putar token: pemilik/DM boleh memutar, cahaya lancip ikut berputar', { timeout: 20000 }, async () => {
+test('putar token: pemilik, DM, dan pemain yang diberi token bersama boleh memutar, cahaya ikut berputar', { timeout: 20000 }, async () => {
   const data = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'rotation-'));
   const port = 47000 + Math.floor(Math.random() * 900), base = `http://localhost:${port}`;
   const server = spawn(process.execPath, ['dist-server/index.js'], { env: { ...process.env, PORT: String(port), DATA_DIR: data }, stdio: 'ignore' });
@@ -45,8 +45,23 @@ test('putar token: pemilik/DM boleh memutar, cahaya lancip ikut berputar', { tim
     await rana.act({ type: 'token:update', id, rotation: -45 }); await settle();
     assert.equal(tok().rotation, 315);
     assert.equal(tok().lightDir, 315);
-    // Pemain lain tidak boleh memutar token orang.
+    // Pemain lain tidak boleh memutar token pribadi.
     assert.ok((await bima.act({ type: 'token:update', id, rotation: 10 })).error);
+    assert.equal((await dm.act({ type: 'token:update', id, movable: true })).ok, true);
+    assert.equal((await bima.act({ type: 'token:update', id, rotation: 30 })).ok, true);
+    await settle();
+    assert.equal(tok().rotation, 30);
+    assert.equal(tok().lightDir, 30);
+    const before = structuredClone(tok());
+    assert.ok((await bima.act({ type: 'token:update', id, rotation: 90, name: 'Nama baru', hp: 1, lightDir: 180 })).error);
+    assert.ok((await bima.act({ type: 'token:update', id, flipped: true })).error);
+    assert.ok((await bima.act({ type: 'token:update', id, rotation: '90' })).error);
+    await settle();
+    assert.deepEqual(tok(), before, 'payload campuran tidak boleh mengubah data apa pun');
+    assert.equal((await dm.act({ type: 'token:update', id, movable: false })).ok, true);
+    assert.ok((await bima.act({ type: 'token:update', id, rotation: 10 })).error);
+    assert.equal((await rana.act({ type: 'token:update', id, rotation: -45 })).ok, true);
+    await settle();
     // Token cahaya bulat: putaran tidak membuat lightDir baru.
     await dm.act({ type: 'token:update', id, lightShape: 'circle' }); await settle();
     await dm.act({ type: 'token:update', id, rotation: 0 }); await settle();

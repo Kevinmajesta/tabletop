@@ -36,7 +36,7 @@ test('two-room puzzle enforces teams, hides other room, exchanges keys and finis
  assert.equal(find(g,'a',puzzle.solutions[4]),null);
  assert.deepEqual(gameView(g,'c',false).coop.wordProgress,{found:5,total:10});
  assert.equal(gameView(g,'a',false).coop.clues.filter(c=>c.startsWith('🔒')).length,1);
- assert.ok(gameView(g,'a',false).coop.clues.some(c=>/ANI DAN BUDI TERPISAH DUA ORANG/.test(c)));
+ assert.ok(gameView(g,'a',false).coop.clues.some(c=>c.includes('DARI KURSI ANI KE KURSI BUDI, ADA TEPAT DUA ORANG')));
  const last = gameView(g,'c',false).coop;
  assert.match(last.cipher, /Transposisi/);
  assert.doesNotMatch(last.cipher, /Vigenere/);
@@ -68,7 +68,7 @@ test('two-room puzzle enforces teams, hides other room, exchanges keys and finis
  assert.ok(act(g,'a','coop:final',{answer:code}));
  for(const solution of puzzle.solutions.slice(5)) assert.equal(find(g,'b',solution),null);
  // Semua kata ditemukan: kedua petunjuk tambahan terbuka.
- assert.ok(gameView(g,'a',false).coop.clues.some(c=>/ANI DAN BUDI TERPISAH DUA ORANG/.test(c)));
+ assert.ok(gameView(g,'a',false).coop.clues.some(c=>c.includes('DARI KURSI ANI KE KURSI BUDI, ADA TEPAT DUA ORANG')));
  assert.ok(gameView(g,'a',false).coop.clues.some(c=>/DODI BERADA DUA KURSI SEARAH JARUM JAM DARI BUDI/.test(c)));
  assert.ok(!gameView(g,'a',false).coop.clues.some(c=>c.startsWith('🔒')));
  for (const answer of ['CAHAYA FAJAR', 'wrong', '', code.slice(0, -1), code + '0']) {

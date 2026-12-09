@@ -14,6 +14,7 @@ export type EffectDef = {
   id: string;
   name: string;
   note: string;
+  instructions?: string;
   kind?: 'toggle' | 'use'; // bawaan toggle
   group?: 'class' | 'ally'; // ally = buff dari sekutu
   resource?: string; // dipakai 1 saat dinyalakan/dipakai
@@ -114,11 +115,14 @@ export function effectsFor(c: C): EffectDef[] {
   // ---------- Monk ----------
   if (cls === 'monk' && level >= 2) {
     add({ id: 'flurry', name: 'Flurry of Blows', kind: 'use', resource: 'focus-points',
-      note: `1 Focus: Aksi Bonus, ${level >= 10 ? 3 : 2} Unarmed Strike (1d${martialDie(level)}).` });
+      note: `Pada giliranmu, habiskan 1 Focus Point untuk melakukan ${level >= 10 ? 'tiga' : 'dua'} Unarmed Strike (serangan tanpa senjata) sebagai Aksi Bonus.`,
+      instructions: 'Klik Pakai untuk mencatat pemakaian Focus Point. Di bagian Serangan, roll Attack untuk setiap Unarmed Strike secara terpisah. Roll Damage untuk setiap serangan yang kena.' });
     add({ id: 'patient-defense', name: 'Patient Defense', kind: 'use', resource: 'focus-points',
-      note: 'Disengage sebagai Aksi Bonus (gratis); dengan 1 Focus juga Dodge.' });
+      note: `Gunakan Disengage sebagai Aksi Bonus agar gerakanmu tidak memicu Opportunity Attack selama sisa giliran ini. Dengan 1 Focus Point, kamu bisa mengambil Disengage dan Dodge sekaligus sebagai Aksi Bonus. Saat Dodge, serangan dari lawan yang bisa kamu lihat mendapat Disadvantage dan kamu mendapat Advantage pada Dexterity saving throw sampai awal giliran berikutnya.${level >= 10 ? ` Pada level ini, versi berbayar juga memberi 2d${martialDie(level)} Temporary HP.` : ''}`,
+      instructions: `Pilih Disengage gratis langsung di meja. Klik Pakai saat memilih Disengage + Dodge untuk mencatat 1 Focus Point.${level >= 10 ? ' Roll dan catat Temporary HP secara manual.' : ''}` });
     add({ id: 'step-of-the-wind', name: 'Step of the Wind', kind: 'use', resource: 'focus-points',
-      note: 'Dash sebagai Aksi Bonus (gratis); dengan 1 Focus juga Disengage dan lompatan 2×.' });
+      note: `Gunakan Dash sebagai Aksi Bonus untuk menambah jatah gerakmu. Dengan 1 Focus Point, kamu bisa mengambil Dash dan Disengage sekaligus sebagai Aksi Bonus, dan jarak lompatanmu menjadi dua kali lipat selama giliran ini.${level >= 10 ? ' Versi berbayar juga bisa membawa satu makhluk Large atau lebih kecil yang bersedia dalam 5 ft. Gerakan makhluk itu bersamamu tidak memicu Opportunity Attack selama giliran ini.' : ''}`,
+      instructions: 'Pilih Dash gratis langsung di meja. Klik Pakai saat memilih Dash + Disengage untuk mencatat 1 Focus Point.' });
     if (level >= 5) add({ id: 'stunning-strike', name: 'Stunning Strike', kind: 'use', resource: 'focus-points',
       note: `1 Focus saat kena: target CON save DC ${8 + c.sheet.proficiency + mod(c, 'wis')} atau Stunned sampai awal giliranmu berikutnya (berhasil: Speed setengah & serangan ke dia Advantage).` });
     if (sub === 'warrior-of-shadow' && level >= 3) add({ id: 'shadow-arts', name: 'Darkness (Shadow Arts)', kind: 'use', resource: 'focus-points',

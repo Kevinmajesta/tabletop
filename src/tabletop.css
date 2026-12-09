@@ -101,9 +101,9 @@
 .token-size-control{padding-right:40px}
 .token-size-control>.token-size-close{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:26px;height:26px;min-height:0;margin:0;padding:0;border:1px solid #ffffff22;border-radius:6px;background:transparent;color:#cbbd9f;cursor:pointer}
 .token-size-control>.token-size-close:hover{border-color:#cfa95f;color:#f6e2a8}
-/* Pegangan putar token terpilih: bulatan kecil di atas token, diseret untuk memutar. */
+/* Pegangan putar token terpilih, diseret untuk memutar. */
 .map-token img{transition:transform .08s linear}
-.map-canvas .map-token .token-rotate-handle{position:absolute;left:50%;bottom:calc(100% + 6px);top:auto;display:grid;place-items:center;width:22px;height:22px;padding:0;border:2px solid #fff1b1;border-radius:50%;background:#1a140c;color:#fff1b1;box-shadow:0 2px 6px #000a;cursor:grab;touch-action:none;pointer-events:auto;transform-origin:50% 100%}
+.map-canvas .map-token .token-rotate-handle{position:absolute;left:50%;top:auto;display:grid;place-items:center;width:28px;height:28px;padding:0;border:2px solid #fff1b1;border-radius:50%;background:#1a140c;color:#fff1b1;box-shadow:0 2px 6px #000a;cursor:grab;touch-action:none;pointer-events:auto;transform-origin:50% 100%}
 .map-canvas .map-token .token-rotate-handle:active{cursor:grabbing}
 .map-canvas .map-token .token-rotate-handle:hover{background:#cfa95f;color:#1a140c}
 @media(prefers-reduced-motion:reduce){.map-token img{transition:none}}
@@ -303,6 +303,11 @@
 .token-quick .tq-close:hover{border-color:#cfa95f;color:#f6e2a8}
 .token-quick .tq-note{margin:0;color:#b9b2a2;font-size:11px;line-height:1.4}
 .token-quick .tq-chips,.token-quick .tq-image{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.token-quick .tq-rotation{display:flex;flex-wrap:wrap;align-items:center;gap:5px;color:#cbbfa6}
+.token-quick .tq-rotation>span{margin-right:2px;font-size:11px;font-weight:600}
+.token-quick .tq-rotation .tq-chip{height:30px;border-radius:6px}
+.token-quick .tq-rotation-angle{display:inline-flex;align-items:center;gap:2px}
+.token-quick .tq-rotation-angle input{width:54px;height:30px;padding:2px 3px 2px 6px;border:1px solid #ffffff2a;border-radius:6px;background:#0f1414;color:#f3e5cb;font-size:12px;font-variant-numeric:tabular-nums}
 .token-quick .tq-image{padding-top:8px;border-top:1px solid #ffffff12}
 .token-quick .tq-vision{display:grid;gap:6px;padding-top:8px;border-top:1px solid #ffffff12}
 .token-quick .tq-vision h3{margin:0;color:#f3e5cb;font-size:12px}

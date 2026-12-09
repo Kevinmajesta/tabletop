@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import SpeciesCard from "./SpeciesCard";
 import ActionEconomy, { Requirement } from "./ActionEconomy";
 import SpellBook from "./SpellBook";
@@ -15,6 +15,7 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Dice5,
   Swords,
   Sparkles,
@@ -54,7 +55,7 @@ import type { BoardToken } from "../server/tabletop";
 import "./characters.css";
 import "./builder.css";
 import { resources } from "../server/resources";
-import { effectsFor, passivesFor, rollEffects, isOn, itemTotals, attunedCount, MAX_ATTUNED } from "../server/effects";
+import { effectsFor, passivesFor, rollEffects, isOn, itemTotals, attunedCount, MAX_ATTUNED, type EffectDef } from "../server/effects";
 import { ITEM_BONUSES, type MagicItem } from "../server/characters";
 import { compendiumItems } from "../server/compendium";
 // Nilai efektif dengan bonus item sihir aktif.
@@ -316,33 +317,59 @@ function WeaponMasteryIntro({ classId, count }: { classId: string; count: number
     </div>
   );
 }
+function effectDescription(effect: EffectDef) {
+  const instructions = effect.instructions ?? (
+    effect.kind === "use" ? "Klik Pakai untuk mencatat penggunaan fitur di chat."
+      : effect.once ? "Nyalakan saklar sebelum roll yang sesuai."
+      : "Nyalakan saklar saat efek mulai berlaku dan matikan saat efek berakhir."
+  );
+  return [effect.note, instructions];
+}
+
+function sheetFeatures(character: Character) {
+  const listed = new Set<string>();
+  const active = effectsFor(character).filter((effect) => effect.group !== "ally").map((effect) => {
+    const name = effect.name.replace(/^Beri /, "").replace(/ (?:\d*d\d+|\+\d+)$/, "");
+    const existing = character.sheet.features.find((feature) => feature.name === name);
+    listed.add(name);
+    const desc = effectDescription(effect);
+    return { name, desc: [...new Set([...desc, ...(existing?.desc.filter((line) => line.trim()) ?? [])])] };
+  });
+  return [...active, ...character.sheet.features.filter((feature) => !listed.has(feature.name))];
+}
+
 // Fitur aktif ala sheet Roll20: saklar (Rage, Reckless Attack, Sneak Attack, ...), tombol Pakai (Second Wind, Turn Undead, ...),
 // buff dari sekutu (Bless, Guidance, Shield of Faith), dan penanda fitur pasif.
-function EffectSwitches({ character, disabled, onToggle, compact }: { character: Character; disabled: boolean; onToggle: (id: string, on: boolean) => void; compact?: boolean }) {
+function EffectSwitches({ character, disabled, onToggle, onResourceUsedChange, compact }: {
+  character: Character;
+  disabled: boolean;
+  onToggle: (id: string, on: boolean) => void;
+  onResourceUsedChange: (id: string, used: number) => void;
+  compact?: boolean;
+}) {
+  const descriptionGroup = useId();
   const effects = effectsFor(character), passives = passivesFor(character);
-  const left = (resource?: string) => {
-    if (!resource) return null;
-    const r = resources(character.build, character.sheet).find((item) => item.id === resource);
-    return r ? r.max - (character.resourcesUsed?.[resource] || 0) : null;
-  };
+  const pools = resources(character.build, character.sheet);
   const slotsLeft = (from?: number) => {
     if (!from) return null;
     return Object.entries(character.sheet.slotsByLevel || {}).filter(([lvl]) => Number(lvl) >= from).reduce((sum, [lvl, n]) => sum + n - (character.spellSlotsUsed?.[lvl] || 0), 0);
   };
   const chip = (e: (typeof effects)[number]) => {
     const on = e.kind !== "use" && isOn(character, e);
-    const uses = left(e.resource) ?? slotsLeft(e.slot);
+    const pool = e.resource ? pools.find((resource) => resource.id === e.resource) : undefined;
+    const uses = pool ? Math.max(0, pool.max - (character.resourcesUsed?.[pool.id] || 0)) : slotsLeft(e.slot);
+    const rage = e.id === "rage" ? pool : undefined;
     const blocked = !!e.needs && !character.active?.includes(e.needs);
-    const title = `${e.name}: ${e.note}${uses !== null ? ` · sisa ${uses}${e.slot ? " slot" : ""}` : ""}`;
+    const remaining = uses !== null ? `Sisa ${uses}${e.slot ? " slot" : ""}` : undefined;
     if (e.kind === "use")
       return (
-        <button key={e.id} type="button" className="effect-use" disabled={disabled || uses === 0} title={title} onClick={() => onToggle(e.id, true)}>
+        <button key={e.id} type="button" className="effect-use" disabled={disabled || uses === 0} title={remaining} onClick={() => onToggle(e.id, true)}>
           <span>{e.name}</span>
           {uses !== null && <small>{uses}</small>}
           <b>Pakai</b>
         </button>
       );
-    return (
+    const toggle = (
       <button
         key={e.id}
         type="button"
@@ -350,24 +377,56 @@ function EffectSwitches({ character, disabled, onToggle, compact }: { character:
         aria-checked={on}
         className={`effect-switch${on ? " on" : ""}${e.once ? " once" : ""}`}
         disabled={disabled || (!on && (uses === 0 || blocked))}
-        title={blocked && !on ? `${title} (nyalakan ${effects.find((x) => x.id === e.needs)?.name} dulu)` : title}
+        title={blocked && !on ? `Nyalakan ${effects.find((x) => x.id === e.needs)?.name} dulu` : remaining}
         onClick={() => onToggle(e.id, !on)}
       >
         <i aria-hidden="true" />
         <span>{e.name}</span>
-        {uses !== null && <small>{uses}</small>}
+        {uses !== null && !rage && <small>{uses}</small>}
       </button>
+    );
+    if (!rage) return toggle;
+    return (
+      <span className="effect-with-counter" key={e.id}>
+        {toggle}
+        <select
+          className="effect-rage-count"
+          aria-label="Sisa pemakaian Rage"
+          title="Atur sisa pemakaian Rage"
+          value={uses ?? 0}
+          disabled={disabled}
+          onChange={(event) => onResourceUsedChange(rage.id, rage.max - Number(event.currentTarget.value))}
+        >
+          {Array.from({ length: rage.max + 1 }, (_, remaining) => (
+            <option key={remaining} value={remaining}>{remaining}/{rage.max}</option>
+          ))}
+        </select>
+      </span>
     );
   };
   const mine = effects.filter((e) => e.group !== "ally"), ally = effects.filter((e) => e.group === "ally");
+  const entry = (id: string, name: string, description: string[], control: React.ReactNode) => (
+    <div key={id} className="effect-entry">
+      <div className="effect-control">{control}</div>
+      <details className="effect-details" name={descriptionGroup}>
+        <summary aria-label={`Penjelasan ${name}`} title="Penjelasan">
+          <ChevronDown size={15} aria-hidden="true" />
+        </summary>
+        <div className="effect-description">
+          {description.map((text) => <p key={text}>{text}</p>)}
+        </div>
+      </details>
+    </div>
+  );
+  const activeEntry = (effect: EffectDef) => entry(effect.id, effect.name, effectDescription(effect), chip(effect));
   return (
     <div className={`effect-panel${compact ? " compact" : ""}`}>
       {(mine.length > 0 || passives.length > 0) && (
         <div className="effect-switches" aria-label="Fitur class">
-          {mine.filter((e) => e.kind !== "use").map(chip)}
-          {mine.filter((e) => e.kind === "use").map(chip)}
-          {passives.map((p) => (
-            <span key={p.id} className="effect-passive" title={`${p.name}: ${p.note}`}>
+          {mine.filter((e) => e.kind !== "use").map(activeEntry)}
+          {mine.filter((e) => e.kind === "use").map(activeEntry)}
+          {passives.map((p) => entry(p.id, p.name, [p.note],
+            <span className="effect-passive">
               {p.name}
               <small>pasif</small>
             </span>
@@ -376,7 +435,7 @@ function EffectSwitches({ character, disabled, onToggle, compact }: { character:
       )}
       <div className="effect-switches effect-ally" aria-label="Buff dari sekutu">
         <em>Buff sekutu</em>
-        {ally.map(chip)}
+        {ally.map(activeEntry)}
       </div>
     </div>
   );
@@ -599,6 +658,7 @@ export default function Characters({
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (build) setSpeciesBook(speciesSource(build.race)); }, [build?.race]);
   const character = characters.find((c) => c.id === selected);
+  const features = useMemo(() => character ? sheetFeatures(character) : [], [character]);
   useEffect(() => {
     if (
       requestedCharacter &&
@@ -642,6 +702,10 @@ export default function Characters({
         },
       );
   }
+  function setResourceUsed(target: Character, id: string, used: number) {
+    request({ type: "resources", id: target.id, revision: target.revision, resourcesUsed: { [id]: used } });
+  }
+
   function sendToChat(title: string, description: string) {
     if (!socket || !connected) return;
     socket.emit("chat:send", `${title}\n${description}`.slice(0, 500));
@@ -1014,7 +1078,7 @@ export default function Characters({
               {(!!visibleAttacks(character).length || character.sheet.spellAbility) && (
                 <section className="qs-section">
                   <h3>Serangan</h3>
-                  <EffectSwitches compact character={character} disabled={off || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} />
+                  <EffectSwitches compact character={character} disabled={off || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} onResourceUsedChange={(id, used) => setResourceUsed(character, id, used)} />
                   {visibleAttacks(character).slice(0, 6).map((attack) => (
                     <div className="qs-attack" key={attack.id}>
                       <span title={attack.name}>{attack.name}{attack.mastery && <b className="mastery-tag" title={`Weapon Mastery · ${attack.mastery.name}: ${attack.mastery.note}`}>{attack.mastery.name}</b>}<Requirement label="?" text="Roll serangan bukan satu aksi tersendiri. Ikuti Attack action atau fitur yang mengizinkan serangan ini." /></span>
@@ -1422,7 +1486,7 @@ export default function Characters({
                     </label>
                     <p>
                       {build.method === "standard"
-                        ? "Pakai 15, 14, 13, 12, 10, 8 masing-masing sekali. Bonus background dihitung setelah ini."
+                        ? "Pakai 15, 14, 13, 12, 10, 8 masing-masing sekali. Memilih angka yang sudah dipakai akan menukar nilai kedua ability. Bonus background dihitung setelah ini."
                         : build.method === "point-buy"
                           ? `${Object.values(build.scores).reduce((sum, v) => sum + pointCost(v), 0)} / 27 poin terpakai`
                           : "Isi nilai dasar 3–18. Builder tidak mengklaim nilai ini berasal dari roll."}
@@ -1434,15 +1498,16 @@ export default function Characters({
                           {build.method === "standard" ? (
                             <select
                               value={build.scores[a]}
-                              onChange={(e) =>
-                                setBuild({
-                                  ...build,
-                                  scores: {
-                                    ...build.scores,
-                                    [a]: Number(e.target.value),
-                                  },
-                                })
-                              }
+                              onChange={(e) => {
+                                const score = Number(e.currentTarget.value);
+                                setBuild((current) => {
+                                  if (!current || current.method !== "standard" || !standardArray.includes(score)) return current;
+                                  const other = abilities.find((ability) => ability !== a && current.scores[ability] === score);
+                                  const scores = { ...current.scores, [a]: score };
+                                  if (other) scores[other] = current.scores[a];
+                                  return { ...current, scores };
+                                });
+                              }}
                             >
                               {standardArray.map((v) => (
                                 <option key={v} value={v}>
@@ -2077,14 +2142,7 @@ export default function Characters({
                               disabled={!connected || busy}
                               onChange={(e) => {
                                 if (Number.isInteger(e.target.valueAsNumber))
-                                  request({
-                                    type: "resources",
-                                    id: character.id,
-                                    revision: character.revision,
-                                    resourcesUsed: {
-                                      [resource.id]: e.target.valueAsNumber,
-                                    },
-                                  });
+                                  setResourceUsed(character, resource.id, e.target.valueAsNumber);
                               }}
                             />
                           </label>
@@ -2165,7 +2223,7 @@ export default function Characters({
                     Critical damage (dua kali damage dice)
                   </label>
                   {(effectsFor(character).length > 0 || passivesFor(character).length > 0) && <h3>Fitur aktif</h3>}
-                  <EffectSwitches character={character} disabled={!connected || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} />
+                  <EffectSwitches character={character} disabled={!connected || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} onResourceUsedChange={(id, used) => setResourceUsed(character, id, used)} />
                   <h3>Serangan</h3>
                   <p className="sheet-empty-note">Umumnya lewat Aksi (Attack). Aksi Bonus atau Reaksi hanya jika fitur/pemicu mengizinkan; tombol roll tidak menghabiskan aksi otomatis. Waktu spell ada di tab Spell.</p>
                   {visibleAttacks(character).length < character.sheet.attacks.length && (
@@ -2284,9 +2342,9 @@ export default function Characters({
                 >
                   <CharacterFeatures
                     key={character.id}
-                    features={character.sheet.features}
+                    features={features}
                     connected={connected}
-                    shortcuts={<EffectSwitches character={character} disabled={!connected || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} />}
+                    shortcuts={<EffectSwitches character={character} disabled={!connected || busy} onToggle={(effect, on) => request({ type: "effect", id: character.id, effect, on })} onResourceUsedChange={(id, used) => setResourceUsed(character, id, used)} />}
                     onShare={(feature) => sendToChat("📜 " + feature.name, feature.desc.join("\n"))}
                   />
                 </section>

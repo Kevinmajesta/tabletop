@@ -49,7 +49,7 @@ export function coopView(game: Game, playerId: string, dm: boolean): CoopState |
     view.seats = [...c.seats];
     if (c.wordSearch) view.wordSearch = wordSearchView(c.wordSearch);
     if (c.crossword) view.crossword = gameView(c.crossword, playerId, dm);
-    view.clues = ['Kursi 1 berada di atas meja. Nomor bertambah searah jarum jam dan berputar kembali dari 9 ke 1 (kursi 9 + 1 = kursi 1). "N kursi searah jarum jam dari X" artinya nomor kursi X ditambah N. "Terpisah N orang" artinya ada N orang di antara mereka lewat jalur terpendek, jadi jaraknya N + 1 langkah ke arah mana pun. Gabungkan petunjuk lokal dengan pesan tim sandi; satu orang tidak punya petunjuk dan mengisi kursi yang tersisa.', ...seatRules.filter(rule => rule.room === 'chairs').map(seatClue), ...bonusClues(c)];
+    view.clues = ['Kursi 1 berada di atas meja. Nomor bertambah searah jarum jam dan berputar kembali dari 9 ke 1 (kursi 9 + 1 = kursi 1). "N kursi searah jarum jam dari X" artinya nomor kursi X ditambah N. Untuk petunjuk jarak, hitung orang yang duduk di antara dua nama itu lewat sisi meja yang lebih pendek. Gabungkan petunjuk lokal dengan pesan tim sandi; satu orang tidak punya petunjuk dan mengisi kursi yang tersisa.', ...seatRules.filter(rule => rule.room === 'chairs').map(seatClue), ...bonusClues(c)];
     if (c.seatDone) view.reward = 'Bacakan NAMA LENGKAP penghuni kursi 1 sampai 9 secara berurutan kepada tim sandi. Urutan ini menyusun sembilan pasangan angka menjadi kode pintu 18 digit.';
   }
   if (room === 'cipher' || dm) {

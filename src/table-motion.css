@@ -103,6 +103,10 @@
 /* Panel urutan combat yang bisa diseret */
 .combat-order .combat-order-handle { cursor: grab; touch-action: none; user-select: none; }
 .combat-order .combat-order-handle:active { cursor: grabbing; }
+.combat-order-footer { display: flex; align-items: center; gap: 6px; margin: 5px 0 0; padding: 4px 3px 0; border-top: 1px solid #d7b77e30; }
+.combat-order-footer > small { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combat-next-turn { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; margin-left: auto; padding: 3px 6px; border: 1px solid #d7b77e70; border-radius: 5px; background: #d7b77e20; color: #f3d49a; font-size: 11px; font-weight: 700; }
+.combat-next-turn:hover:not(:disabled) { background: #d7b77e38; border-color: #d7b77e; }
 .combat-round-label { display: inline-flex; align-items: center; gap: 5px; }
 .combat-round-label svg { opacity: .55; margin-left: -3px; }
 .combat-order.moved { right: auto; bottom: auto; }

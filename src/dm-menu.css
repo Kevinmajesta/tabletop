@@ -70,6 +70,23 @@
 
 /* Perbaikan setelah cek tampilan */
 .app-shell .board-tools-panel .board-tools-body { max-height: min(72dvh, 640px, calc(100dvh - 125px)); }
+
+.app-shell .board-tools-body.dm-board-tools { display: flex; flex-direction: column; overflow: hidden; }
+.dm-board-tools-moved { position: absolute; width: 100%; margin-top: 0; }
+.dm-board-tools > :not(.board-tab-content) { flex-shrink: 0; }
+.dm-board-tools > .board-tab-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.board-panel-heading > .dm-panel-handle {
+  flex: 1;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.dm-panel-handle:active { cursor: grabbing; }
+.dm-panel-handle > svg { grid-row: span 2; color: var(--gold, #d7b77e); }
+
 .board-tools-body .dm-section input[type="range"] { accent-color: #d7b77e; border: 0; padding: 0; min-height: 28px; background: transparent; }
 .board-tab-combat ol.combat-list { margin: 0; }
 .board-tab-combat .combat-list li { padding: 4px 6px 4px 10px; border-bottom: 0; line-height: 1.3; }

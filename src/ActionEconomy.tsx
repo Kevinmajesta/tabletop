@@ -7,10 +7,11 @@ export function Requirement({ label, text }: { label: string; text: string }) {
 }
 
 export function featureActionCosts(description: string) {
-  const costs = [...description.matchAll(/\b(?:as (?:a|an)|use your|take (?:a|an)) (Bonus Action|Reaction|(?:Magic|Utilize|Attack|Influence|Search|Study|Help|Dodge|Dash|Disengage|Hide|Ready) action|action)\b/gi)];
-  const labels = costs.map(([, cost]) => {
+  const costs = [...description.matchAll(/\b(?:(?:as (?:a|an)|use your|take (?:a|an)) (Bonus Action|Reaction|(?:Magic|Utilize|Attack|Influence|Search|Study|Help|Dodge|Dash|Disengage|Hide|Ready) action|action)|sebagai (Aksi Bonus|Aksi|Reaksi))\b/gi)];
+  const labels = costs.map(([, english, indonesian]) => {
+    const cost = english || indonesian;
     if (/bonus/i.test(cost)) return "Aksi Bonus";
-    if (/reaction/i.test(cost)) return "Reaksi";
+    if (/reaction|reaksi/i.test(cost)) return "Reaksi";
     return "Aksi";
   });
   return [...new Set(labels)];

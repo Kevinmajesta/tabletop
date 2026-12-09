@@ -15,5 +15,5 @@ export function seatClue(rule: SeatRule): string {
   const number = ['NOL', 'SATU', 'DUA', 'TIGA', 'EMPAT', 'LIMA', 'ENAM', 'TUJUH', 'DELAPAN', 'SEMBILAN'];
   if (rule.kind === 'seat') return `${rule.a} DUDUK DI KURSI ${number[rule.value + 1]}`;
   if (rule.kind === 'clockwise') return `${rule.b} BERADA ${number[rule.value]} KURSI SEARAH JARUM JAM DARI ${rule.a}`;
-  return `${rule.a} DAN ${rule.b} TERPISAH ${number[rule.value - 1]} ORANG MELALUI JALUR TERPENDEK`;
+  return `DI JALUR TERPENDEK DARI KURSI ${rule.a} KE KURSI ${rule.b}, ADA TEPAT ${number[rule.value - 1]} ORANG DI ANTARA MEREKA`;
 }

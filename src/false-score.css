@@ -1,0 +1,28 @@
+.minigame-dialog.score-dialog { width: min(960px, calc(100vw - 32px)); }
+.false-score { display: grid; gap: 12px; margin: 12px 0; padding: 14px; border: 1px solid #bda16b55; border-radius: 10px; background: #1c1815; }
+.false-score p { margin: 0; color: #d8c8aa; font-size: 13px; line-height: 1.4; }
+.score-audio, .score-edit, .score-result { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.false-score label { display: inline-flex; align-items: center; gap: 5px; color: #e6cda1; font-size: 12px; }
+.false-score select { min-height: 32px; padding: 3px 5px; border: 1px solid #8d7653; border-radius: 5px; background: #221b15; color: #f5e1b9; }
+.false-score button { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 5px 8px; }
+.score-paper { overflow-x: auto; border: 1px solid #a98c5a; border-radius: 8px; background: #fcf2da; color: #382c22; }
+.score-measures, .score-staff { display: grid; align-items: center; min-width: 470px; }
+.score-measures { grid-template-columns: 90px repeat(4, 1fr); background: #e5d3a9; color: #372916; font-size: 11px; }
+.score-measures > span { padding: 6px 8px; border-left: 1px solid #7a633539; text-align: center; }
+.score-staff { grid-template-columns: 90px repeat(8, minmax(0, 1fr)); padding: 4px 0; }
+.score-staff + .score-staff { border-top: 1px solid #a98c5a60; }
+.score-staff > strong { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 10px; font-size: 12px; }
+.score-staff > strong > span { font-size: 28px; font-family: 'Segoe UI Symbol', serif; }
+.false-score .score-staff button { display: grid; place-items: center; height: 87px; padding: 0; border: 1px solid transparent; border-radius: 0; background: transparent; color: #2d241a; }
+.score-staff button > svg { width: 100%; height: 82px; overflow: visible; }
+.false-score .score-staff button[data-bar=true] { border-left-color: #a0835975; }
+.false-score .score-staff button:hover, .false-score .score-staff button[aria-pressed=true] { background: #e5c18355; }
+.false-score .score-staff button[aria-pressed=true] { outline: 1px solid #9f681f; outline-offset: -2px; }
+.false-score .score-staff button[data-playing=true] { background: #a6cb9d85; box-shadow: inset 0 -3px #46774b; }
+.score-edit > strong { font-size: 12px; color: #f2dbad; }
+.score-result { justify-content: space-between; min-height: 33px; }
+.false-score .score-check { color: #21180f; background: #dfbb7f; }
+.score-answer { border-top: 1px solid #d8b57c38; padding-top: 7px; }
+.score-answer summary { cursor: pointer; color: #efd09b; }
+.score-answer summary svg { vertical-align: -2px; margin-right: 4px; }
+.score-answer ul { margin: 8px 0 0; padding-left: 18px; color: #e2d1b4; font-size: 13px; }

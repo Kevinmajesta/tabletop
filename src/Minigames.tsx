@@ -5,6 +5,7 @@ import { gameCatalog, fixedPlayers, isOpenParty } from '../server/game-catalog';
 import './minigames.css';
 import Crossword from './Crossword';
 import WordSearch from './WordSearch';
+import FalseScore from './FalseScore';
 import CoopPuzzle from './CoopPuzzle';
 import WallClock from './WallClock';
 import RelicScale from './RelicScale';
@@ -38,7 +39,44 @@ function DrawingBoard({ strokes = [], enabled, send }: { strokes?: number[][][];
   </svg>;
 }
 // Aksi cepat yang dikirim tanpa menunggu jawaban aksi sebelumnya (lihat send).
-const liveAction = /^(jigsaw:|crossword:(letter|answer)$|coop:crossword$|runes:draft$|alch:draft$|lock:draft$|potion:place$|compass:(step|undo)$|shift:(walk|pull)$)/;
+const liveAction = /^(jigsaw:|crossword:(letter|answer)$|coop:crossword$|score:(set|restore)$|runes:draft$|alch:draft$|lock:draft$|potion:place$|compass:(step|undo)$|shift:(walk|pull)$)/;
+
+function AudioTestPlayer() {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [source, setSource] = useState('');
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    let active = true;
+    void import('./audio-test-rain.wav?inline').then(
+      clip => { if (active) setSource(clip.default); },
+      () => { if (active) setError('Suara tes gagal dimuat. Buka ulang token untuk mencoba lagi.'); },
+    );
+    return () => { active = false; audio?.pause(); };
+  }, []);
+
+  function togglePlayback() {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setError('');
+    if (!audio.paused) {
+      audio.pause();
+    } else {
+      void audio.play().catch(cause => {
+        if (cause.name !== 'AbortError') setError('Suara tes gagal diputar. Coba lagi.');
+      });
+    }
+  }
+
+  return <div className="audio-test-player">
+    <audio ref={audioRef} src={source || undefined} preload="none"
+      onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+    <button type="button" disabled={!source} onClick={togglePlayback}>{playing ? 'Jeda suara' : 'Putar suara'}</button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
 
 export default function Minigames({ games, socket, dm, playerId, members, connected, openToken, onClose, onOpen, uploadPuzzle }: { games: Game[]; socket: Socket | null; dm: boolean; playerId: string; members: { id: string; name: string; online: boolean; dm: boolean }[]; connected: boolean; openToken: string | null; onClose: () => void; onOpen: (id: string) => void; uploadPuzzle?: (file: File) => Promise<string> }) {
   const [participants, setParticipants] = useState<string[]>([]);
@@ -58,8 +96,9 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
     setError(''); setParticipants([]);
     if (!game) return;
     const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.showModal();
-    return () => { dialog.current?.close(); previous?.focus(); };
+    const currentDialog = dialog.current;
+    currentDialog?.showModal();
+    return () => { currentDialog?.close(); previous?.focus(); };
   }, [game?.tokenId]);
   useEffect(() => { setResponse(''); setError(''); }, [game?.tokenId, game?.round, game?.phase, game?.turn, game?.cipherStage, game?.drawingRound]);
   function send(action: Record<string, unknown>) {
@@ -96,7 +135,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
         {!game && error && <p role="alert">{error}</p>}
         {!!games.length && <section className="minigame-menu-group">
           <h4>Di peta sekarang</h4>
-          <div className="minigame-token-list">{games.map(item => <div key={item.tokenId}><button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]} · ronde {item.round}</button><button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} title="Hapus token dari map" disabled={disabled} onClick={() => remove(item)}>Hapus</button></div>)}</div>
+          <div className="minigame-token-list">{games.map(item => <div key={item.tokenId}><button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{item.kind !== 'audiotest' && ` · ronde ${item.round}`}</button><button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} title="Hapus token dari map" disabled={disabled} onClick={() => remove(item)}>Hapus</button></div>)}</div>
           <p>Geser token dengan Shift sambil menyeret. Hapus menghilangkan token dan seluruh ronde game.</p>
         </section>}
         {([['party', 'Semua pemain'], ['duel', '2 pemain'], ['solo', '1 pemain']] as const).map(([mode, label]) => {
@@ -110,11 +149,15 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
         })}
       </div>
     </details>}
-    {game && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
+    {game?.kind === 'audiotest' && <dialog ref={dialog} className="minigame-dialog audio-test-dialog" onCancel={onClose} aria-labelledby="minigame-title">
+      <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup tes audio">Tutup</button></header>
+      <AudioTestPlayer key={game.tokenId} />
+    </dialog>}
+    {game && game.kind !== 'audiotest' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup permainan">Tutup</button></header>
-      <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
+      <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' || game.kind === 'falsescore' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
       {!connected && <p role="status">Koneksi terputus. Menunggu sambungan kembali.</p>}
-      {game.kind !== 'cooprooms' && <ul className="minigame-scores">{game.players.map(id => <li key={id}>{name(id)} · {game.scores[id]} poin {game.choices[id] ? '· pilihan terkunci' : ''}</li>)}</ul>}
+      {game.kind !== 'cooprooms' && game.kind !== 'falsescore' && <ul className="minigame-scores">{game.players.map(id => <li key={id}>{name(id)} · {game.scores[id]} poin {game.choices[id] ? '· pilihan terkunci' : ''}</li>)}</ul>}
       {!openParty && !game.players.length && <p>Menunggu GM deklarasikan peserta.</p>}
       {!openParty && !dm && !game.players.includes(playerId) && <p>Kamu penonton. Aksi permainan hanya untuk peserta yang dipilih GM.</p>}
       {game.phase === 'waiting' && <div className="minigame-actions">
@@ -160,6 +203,10 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
       {game.kind === 'wordsearch' && game.wordSearch && game.phase !== 'waiting' && (
         <WordSearch key={game.tokenId + ':' + game.round} puzzle={game.wordSearch} round={game.round}
           finished={game.phase === 'finished'} disabled={disabled} error={error} send={send} />
+      )}
+      {game.kind === 'falsescore' && game.scorePuzzle && game.phase !== 'waiting' && (
+        <FalseScore key={game.tokenId + ':' + game.round} board={game.scorePuzzle} round={game.round} tokenId={game.tokenId}
+          dm={dm} disabled={disabled} finished={game.phase === 'finished'} socket={socket} send={send} />
       )}
       {(game.kind === 'crossword' || game.kind === 'ttspilihan') && game.phase !== 'waiting' && <Crossword key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
       {game.kind === 'seating' && <>
