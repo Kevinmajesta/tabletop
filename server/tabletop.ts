@@ -1,4 +1,51 @@
 export type Point = { x: number; y: number };
+export type MinigameAreaShape = 'ellipse' | 'rect' | 'polygon';
+export type MinigameArea = { shape: MinigameAreaShape; points: Point[] };
+export const MAX_MINIGAME_AREA_POINTS = 160;
+
+export function areaBounds(points: Point[]) {
+  const left = Math.min(...points.map(point => point.x));
+  const right = Math.max(...points.map(point => point.x));
+  const top = Math.min(...points.map(point => point.y));
+  const bottom = Math.max(...points.map(point => point.y));
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+export function readMinigameArea(value: unknown): MinigameArea | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { shape, points } = value as Partial<MinigameArea>;
+  if (shape !== 'ellipse' && shape !== 'rect' && shape !== 'polygon') return;
+  if (!Array.isArray(points) || (shape === 'polygon' ? points.length < 3 || points.length > MAX_MINIGAME_AREA_POINTS : points.length !== 2)) return;
+  const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100;
+  const cleanPoints: Point[] = [];
+  for (const point of points) {
+    if (!point || !valid(point.x) || !valid(point.y)) return;
+    cleanPoints.push({ x: point.x, y: point.y });
+  }
+  const { width, height } = areaBounds(cleanPoints);
+  if (width < 0.5 || height < 0.5) return;
+  if (shape === 'polygon') {
+    const signedArea = cleanPoints.reduce((sum, point, i) => {
+      const next = cleanPoints[(i + 1) % cleanPoints.length];
+      return sum + point.x * next.y - next.x * point.y;
+    }, 0);
+    if (Math.abs(signedArea) < 0.5) return;
+  }
+  return { shape, points: cleanPoints };
+}
+
+export function insideMinigameArea({ x, y }: Point, { shape, points }: MinigameArea) {
+  const { left, top, width, height } = areaBounds(points);
+  if (x < left || x > left + width || y < top || y > top + height) return false;
+  if (shape === 'rect') return true;
+  if (shape === 'ellipse') return ((x - left) * 2 / width - 1) ** 2 + ((y - top) * 2 / height - 1) ** 2 <= 1;
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[j], b = points[i];
+    if ((a.y > y) !== (b.y > y) && x < a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y)) inside = !inside;
+  }
+  return inside;
+}
 export type Grid = { columns: number; distance: number; unit: 'ft' | 'm'; diagonal: 'grid' | 'euclidean'; width: number; height: number; offsetX: number; offsetY: number };
 // kind 'draw' = goresan pensil bebas: titik-titiknya di points, warnanya di text (#rrggbb).
 export type Mark = { id: string; ownerId: string; kind: 'line' | 'circle' | 'cone' | 'rect' | 'text' | 'draw' | 'wall' | 'door' | 'window' | 'light' | 'reveal'; a: Point; b: Point; text: string; open?: boolean; locked?: boolean; points?: Point[]; radius?: number; off?: boolean };
@@ -8,7 +55,7 @@ export const lampRadius = (m: Mark, grid: Grid) => m.radius ?? distance(m.a, m.b
 export const weathers = ['rain', 'storm', 'snow', 'fog', 'night', 'torch'] as const;
 export type Weather = typeof weathers[number];
 export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; thread?: Thread; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
-export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
+export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; minigameArea?: MinigameArea; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
 export const canRotateToken = (token: Pick<BoardToken, 'ownerId' | 'movable' | 'minigame'>, playerId: string, dm: boolean) =>
   !token.minigame && (dm || token.ownerId === playerId || token.movable === true);
 // Batas posisi (persen peta) untuk gambar peta/prop: boleh keluar dari tabel sampai 1,5× ukuran peta.

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { Game } from '../server/minigames';
-import { gameCatalog, fixedPlayers, isOpenParty } from '../server/game-catalog';
+import { gameCatalog, fixedPlayers, isOpenParty, type GameKind } from '../server/game-catalog';
+import type { BoardToken, MinigameAreaShape } from '../server/tabletop';
 import './minigames.css';
 import Crossword from './Crossword';
 import WordSearch from './WordSearch';
@@ -45,6 +46,7 @@ function AudioTestPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [source, setSource] = useState('');
   const [playing, setPlaying] = useState(false);
+  const [volume, setVolume] = useState(100);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -74,11 +76,29 @@ function AudioTestPlayer() {
     <audio ref={audioRef} src={source || undefined} preload="none"
       onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
     <button type="button" disabled={!source} onClick={togglePlayback}>{playing ? 'Jeda suara' : 'Putar suara'}</button>
+    <label className="audio-test-volume">
+      <span>Volume</span>
+      <input type="range" min={0} max={100} value={volume} aria-valuetext={`${volume}%`} onChange={event => {
+        const nextVolume = event.currentTarget.valueAsNumber;
+        if (audioRef.current) audioRef.current.volume = nextVolume / 100;
+        setVolume(nextVolume);
+      }} />
+      <span aria-hidden="true">{volume}%</span>
+    </label>
     {error && <p role="alert">{error}</p>}
   </div>;
 }
 
-export default function Minigames({ games, socket, dm, playerId, members, connected, openToken, onClose, onOpen, uploadPuzzle }: { games: Game[]; socket: Socket | null; dm: boolean; playerId: string; members: { id: string; name: string; online: boolean; dm: boolean }[]; connected: boolean; openToken: string | null; onClose: () => void; onOpen: (id: string) => void; uploadPuzzle?: (file: File) => Promise<string> }) {
+const areaGameOptions = Object.entries(gameCatalog).filter(([kind]) => kind !== 'crossword');
+
+export default function Minigames({ games, socket, dm, playerId, members, connected, openToken, onClose, onOpen, uploadPuzzle, areaTools }: { games: Game[]; socket: Socket | null; dm: boolean; playerId: string; members: { id: string; name: string; online: boolean; dm: boolean }[]; connected: boolean; openToken: string | null; onClose: () => void; onOpen: (id: string) => void; uploadPuzzle?: (file: File) => Promise<string>;
+  areaTools?: {
+    tokens: BoardToken[];
+    shown: boolean;
+    setShown: (shown: boolean) => void;
+    draw: (kind: GameKind, shape: MinigameAreaShape, tokenId?: string) => void;
+  };
+}) {
   const [participants, setParticipants] = useState<string[]>([]);
   const [response, setResponse] = useState('');
   const seenDeclarations = useRef(new Map<string, number>());
@@ -86,6 +106,8 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
   const dialog = useRef<HTMLDialogElement>(null);
   const tokenMenu = useRef<HTMLDetailsElement>(null);
   const game = games.find(game => game.tokenId === openToken);
+  const [areaKind, setAreaKind] = useState<GameKind>('audiotest');
+  const [areaShape, setAreaShape] = useState<MinigameAreaShape>('ellipse');
   useEffect(() => {
     if (!connected) { seenDeclarations.current.clear(); return; }
     const next = games.find(item => item.declaration && item.declaration !== seenDeclarations.current.get(item.tokenId));
@@ -125,18 +147,45 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
   const disabled = !connected || busy;
   const openParty = isOpenParty(game?.kind);
   const name = (id: string) => members.find(member => member.id === id)?.name || 'Pemain';
+  function drawArea(kind: GameKind, tokenId?: string) {
+    if (tokenMenu.current) tokenMenu.current.open = false;
+    areaTools?.draw(kind, areaShape, tokenId);
+  }
   return <section className="minigames">{dm && <details ref={tokenMenu}>
       <summary>Minigame{games.length ? ` · ${games.length} di peta` : ''}</summary>
       <div className="minigame-menu">
         <header className="minigame-menu-head">
-          <div><strong>Token minigame</strong><p>Keluarkan token ke peta, lalu klik tokennya untuk mendeklarasikan peserta.</p></div>
+          <div><strong>Minigame di peta</strong></div>
           <button type="button" aria-label="Tutup menu token minigame" onClick={() => { if (tokenMenu.current) { tokenMenu.current.open = false; tokenMenu.current.querySelector('summary')?.focus(); } }}>×</button>
         </header>
         {!game && error && <p role="alert">{error}</p>}
+        {areaTools && <section className="minigame-menu-group minigame-area-tools">
+          <h4>Area klik</h4>
+          <div className="minigame-area-selectors">
+            <label>Minigame<select value={areaKind} onChange={event => setAreaKind(event.target.value as GameKind)}>
+              {areaGameOptions.map(([kind, entry]) => <option key={kind} value={kind}>{entry.name}</option>)}
+            </select></label>
+            <label>Bentuk<select value={areaShape} onChange={event => setAreaShape(event.target.value as MinigameAreaShape)}>
+              <option value="ellipse">Lingkaran / oval</option>
+              <option value="rect">Kotak</option>
+              <option value="polygon">Bentuk bebas</option>
+            </select></label>
+          </div>
+          <div className="minigame-actions">
+            <button type="button" disabled={disabled} onClick={() => drawArea(areaKind)}>Gambar area di map</button>
+            {!!areaTools.tokens.length && <button type="button" aria-pressed={areaTools.shown} onClick={() => areaTools.setShown(!areaTools.shown)}>{areaTools.shown ? 'Sembunyikan batas' : 'Tampilkan batas'}</button>}
+          </div>
+        </section>}
         {!!games.length && <section className="minigame-menu-group">
           <h4>Di peta sekarang</h4>
-          <div className="minigame-token-list">{games.map(item => <div key={item.tokenId}><button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{item.kind !== 'audiotest' && ` · ronde ${item.round}`}</button><button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} title="Hapus token dari map" disabled={disabled} onClick={() => remove(item)}>Hapus</button></div>)}</div>
-          <p>Geser token dengan Shift sambil menyeret. Hapus menghilangkan token dan seluruh ronde game.</p>
+          <div className="minigame-token-list">{games.map(item => {
+            const isArea = areaTools?.tokens.some(token => token.id === item.tokenId);
+            return <div className={areaTools ? 'minigame-list-with-area' : undefined} key={item.tokenId}>
+              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' ? ` · ronde ${item.round}` : ''}</button>
+              {areaTools && <button type="button" disabled={disabled} title={isArea ? 'Gambar ulang dengan bentuk terpilih' : 'Ubah token menjadi area klik'} onClick={() => drawArea(item.kind, item.tokenId)}>{isArea ? 'Gambar ulang' : 'Jadikan area'}</button>}
+              <button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} disabled={disabled} onClick={() => remove(item)}>Hapus</button>
+            </div>;
+          })}</div>
         </section>}
         {([['party', 'Semua pemain'], ['duel', '2 pemain'], ['solo', '1 pemain']] as const).map(([mode, label]) => {
           const list = Object.entries(gameCatalog).filter(([kind, entry]) => kind !== 'crossword' && entry.mode === mode);

@@ -92,7 +92,8 @@ function DiceOverlay({ children }: { children: React.ReactNode }) {
 import type { Game } from '../server/minigames';
 import { gameCatalog } from '../server/game-catalog';
 import type { Character } from "../server/characters";
-import { blocksMovement, canRotateToken, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, type BoardToken, type Scene } from "../server/tabletop";
+import { blocksMovement, canRotateToken, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, insideMinigameArea, readMinigameArea, type BoardToken, type MinigameArea, type Scene } from "../server/tabletop";
+import { MinigameAreas, type AreaDrawing } from "./MinigameAreas";
 import { MinefieldLayer, MinefieldPanel, type MineBurst, type MineMode } from "./Minefield";
 import { pathCells, type Cell } from "../server/minefield";
 import { RuneAltarLayer, RuneAltarPanel } from "./RuneAltar";
@@ -279,6 +280,8 @@ function App() {
   const groupDrag = useRef<{ lead: { x: number; y: number }; prop: boolean | "edge"; members: { id: string; x: number; y: number; prop: boolean }[] } | null>(null);
   const groupPositions = useRef<{ id: string; x: number; y: number }[] | null>(null);
   const [openMinigame, setOpenMinigame] = useState<string | null>(null);
+  const [areaDrawing, setAreaDrawing] = useState<AreaDrawing | null>(null);
+  const [showMinigameAreas, setShowMinigameAreas] = useState(false);
   const [copied, setCopied] = useState(false);
   const [sidebar, setSidebar] = useState<"chat" | "players">("chat");
   const [removingMember, setRemovingMember] = useState<string | null>(null);
@@ -430,6 +433,7 @@ function App() {
     }
   }
   const activeScene = room?.scenes?.find((s) => s.id === room.activeSceneId);
+  const areaTokens = (room?.tokens || []).filter(token => token.minigameArea && (room?.minigames || []).some(game => game.tokenId === token.id));
   // Jendela layar terbelah: ingat scene yang sedang dibuka supaya tetap sama saat tersambung ulang atau di-refresh.
   useEffect(() => {
     if (!viewScene.current || !room?.activeSceneId || viewScene.current === room.activeSceneId) return;
@@ -553,6 +557,7 @@ function App() {
   useEffect(() => {
     setSelected(null);
     setGroup([]);
+    setAreaDrawing(null);
     groupDrag.current = null;
     setPan({ x: 0, y: 0 });
     setMovement(null);
@@ -1368,6 +1373,27 @@ function App() {
     if (panning.current?.pointerId === event.pointerId) panning.current = null;
   }
 
+  function openMinigameArea(event: React.PointerEvent<HTMLDivElement>) {
+    const start = panning.current;
+    if (!start || start.pointerId !== event.pointerId || mapTool !== "select" || areaDrawing
+      || event.ctrlKey || event.metaKey || event.shiftKey || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const point = { x: (event.clientX - bounds.left) * 100 / bounds.width, y: (event.clientY - bounds.top) * 100 / bounds.height };
+    const hit = [...areaTokens].reverse().find(token => token.minigameArea && insideMinigameArea(point, token.minigameArea));
+    if (hit) setOpenMinigame(hit.id);
+  }
+
+  function saveMinigameArea(area: MinigameArea) {
+    if (!isDM || !areaDrawing || areaDrawing.sceneId !== activeScene?.id) return;
+    if (!readMinigameArea(area)) {
+      setError("Area terlalu kecil atau belum membentuk bidang. Coba gambar lagi.");
+      return;
+    }
+    const { kind, sceneId, tokenId } = areaDrawing;
+    setAreaDrawing(null);
+    libraryCall("minigame:action", { type: tokenId ? "area:edit" : "create", kind, tokenId, sceneId, area }, "Area minigame gagal disimpan.");
+  }
+
   const mapRatio = mapSize.width / mapSize.height;
   const mapScale = activeScene?.mapScale ?? 1;
   const canvasWidth = Math.min(
@@ -1527,7 +1553,20 @@ function App() {
       )}
       {activeScene && (
         <Suspense fallback={null}>
-          <Minigames games={room?.minigames || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage} />
+          <Minigames games={room?.minigames || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage}
+            areaTools={isDM && displayMap ? {
+              tokens: areaTokens,
+              shown: showMinigameAreas,
+              setShown: setShowMinigameAreas,
+              draw: (kind, shape, tokenId) => {
+                setError("");
+                setSelected(null);
+                setGroup([]);
+                setMapTool("select");
+                setShowMinigameAreas(true);
+                setAreaDrawing({ kind, shape, tokenId, sceneId: activeScene.id });
+              },
+            } : undefined} />
         </Suspense>
       )}
       </div>
@@ -1688,6 +1727,10 @@ function App() {
               placeFromLibrary(id, tokenPosition(event));
             }}
           >
+            {isDM && areaDrawing && <div className="minigame-area-instructions" role="status">
+              <span>{areaDrawing.shape === "polygon" ? "Seret mengikuti garis luar objek." : "Seret dari satu sudut ke sudut seberang."}</span>
+              <button type="button" onClick={() => setAreaDrawing(null)}>Batal</button>
+            </div>}
             {displayMap ? (
               <div
                 className="map-canvas"
@@ -1725,7 +1768,10 @@ function App() {
                   } else panMove(e);
                 }}
                 onPointerUp={(e) => {
-                  if (box?.pointerId !== e.pointerId) return stopPan(e);
+                  if (box?.pointerId !== e.pointerId) {
+                    openMinigameArea(e);
+                    return stopPan(e);
+                  }
                   const [l, rr] = [Math.min(box.x0, box.x1), Math.max(box.x0, box.x1)], [t, b] = [Math.min(box.y0, box.y1), Math.max(box.y0, box.y1)];
                   const hit = (room?.tokens || []).filter((tk) => !tk.minigame && (isDM || tk.ownerId === identity.playerId) && tk.x >= l && tk.x <= rr && tk.y >= t && tk.y <= b).map((tk) => tk.id);
                   const base = box.add ? (group.length ? group : selected ? [selected] : []) : [];
@@ -1768,7 +1814,7 @@ function App() {
                     standing={myAltarCells}
                   />
                 )}
-                {[...(room?.tokens || [])].sort((a, b) => Number(!!b.prop) - Number(!!a.prop)).map((token) => (
+                {(room?.tokens || []).filter(token => !token.minigameArea).sort((a, b) => Number(!!b.prop) - Number(!!a.prop)).map((token) => (
                   <button
                     key={token.id}
                     className={`map-token${token.prop ? " map-prop" : ""} ${selected === token.id || group.includes(token.id) ? "selected" : ""} ${dragging.current === token.id ? "dragging" : ""} ${activeScene?.combat.active && activeScene.combat.ids[activeScene.combat.turn] === token.id ? "combat-active" : ""}`}
@@ -1870,6 +1916,7 @@ function App() {
                     </span>}
                   </button>
                 ))}
+                {isDM && (showMinigameAreas || areaDrawing) && <MinigameAreas tokens={areaTokens} drawing={areaDrawing} onFinish={saveMinigameArea} onCancel={() => setAreaDrawing(null)} />}
                 {movement && activeScene && (() => {
                   const movedToken = activeScene.tokens.find((token) => token.id === movement.id);
                   const moved = distance(movement.a, movement.b, activeScene.grid);

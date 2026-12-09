@@ -18,6 +18,8 @@ import type { DiceRoll } from "./dice-physics.js";
 import {
   newScene,
   MAX_SCENES,
+  areaBounds,
+  readMinigameArea,
   visible,
   blocked,
   blocksMovement,
@@ -2414,7 +2416,33 @@ io.on("connection", (socket) => {
         return;
       }
       const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
-      if (action.type === "create") {
+      if (action.type === "area:edit" || (action.type === "create" && action.area !== undefined)) {
+        const area = readMinigameArea(action.area);
+        if (!socket.data.isDM || !scene.map || action.sceneId !== scene.id || !area) {
+          respond({ error: "Area minigame tidak valid atau scene sudah berganti." });
+          return;
+        }
+        const { left, top, width, height } = areaBounds(area.points);
+        const position = { x: left + width / 2, y: top + height / 2 };
+        if (action.type === "area:edit") {
+          const token = scene.tokens.find((item) => item.id === action.tokenId && item.minigame);
+          if (!token || !room.minigames?.some((game) => game.tokenId === token.id)) {
+            respond({ error: "Minigame sudah tidak ada di scene ini." });
+            return;
+          }
+          Object.assign(token, position, { minigameArea: area });
+        } else {
+          const kind = action.kind as GameKind;
+          if (kind === "crossword" || !gameKinds.includes(kind) || (room.minigames?.length || 0) >= 30) {
+            respond({ error: "Area minigame tidak bisa ditambahkan." });
+            return;
+          }
+          const id = randomUUID();
+          scene.tokens.push({ id, ownerId: socket.data.playerId, name: gameCatalog[kind].name, image: "", minigame: kind, minigameArea: area, ...position });
+          (room.minigames ??= []).push(newGame(id, kind));
+        }
+        room.tokens = scene.tokens;
+      } else if (action.type === "create") {
         if (
           !socket.data.isDM ||
           action.kind === "crossword" ||
