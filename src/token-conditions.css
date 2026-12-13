@@ -1,0 +1,55 @@
+.map-canvas .map-token .token-conditions {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  grid-template-columns: repeat(2, 20px);
+  gap: 2px;
+  width: max-content;
+  max-width: none;
+  transform-origin: top right;
+  z-index: 3;
+}
+.map-canvas .map-token .token-condition-badge {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border: 1px solid color-mix(in srgb, var(--condition-color) 65%, #171d1b);
+  border-radius: 6px;
+  background: #14201ef5;
+  color: var(--condition-color);
+  box-shadow: 0 1px 3px #0009;
+  font-style: normal;
+}
+.token-condition-picker { border-top: 1px solid #ffffff12; padding-top: 7px; }
+.condition-art { display: inline-block; flex: none; background-color: currentColor; mask-repeat: no-repeat; mask-position: center; mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; -webkit-mask-size: contain; }
+.token-condition-picker > summary { padding: 3px 0; color: #e4dfd2; font-size: 12px; cursor: pointer; }
+.token-condition-picker > summary > small { float: right; color: #c3b18c; font-size: 10px; }
+.token-quick .token-condition-options { display: flex; flex-wrap: wrap; gap: 5px; max-height: 192px; overflow-y: auto; margin-top: 8px; padding: 2px; }
+.token-quick .token-condition-options > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid #ffffff20;
+  border-radius: 5px;
+  background: transparent;
+  color: #b9c2bd;
+  font-size: 11px;
+  cursor: pointer;
+}
+.token-quick .token-condition-options > button > .condition-art { color: var(--condition-color); }
+.token-quick .token-condition-options > button[aria-pressed="true"] {
+  color: var(--condition-color);
+  border-color: var(--condition-color);
+  background: color-mix(in srgb, var(--condition-color) 10%, #14201e);
+}
+.token-quick .token-condition-options > button:hover:not(:disabled) { border-color: var(--condition-color); }
+.token-quick .token-condition-options > button:disabled { opacity: .5; cursor: default; }
+.token-quick .token-condition-options > button:focus-visible { outline: 2px solid var(--condition-color); outline-offset: 2px; }
+.token-condition-error { margin: 7px 0 0; font-size: 11px; color: #f3aaa0; }
+.token-condition-credit { margin: 8px 0 0; font-size: 9px; line-height: 1.4; color: #8d9991; }
+.token-condition-credit a { color: inherit; text-decoration-color: #8d999155; text-underline-offset: 2px; }

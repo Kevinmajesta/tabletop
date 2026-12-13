@@ -2,7 +2,7 @@
 // - "toggle": saklar nyala/mati (Rage, Reckless Attack, Sneak Attack, Bless, ...). Bisa memberi advantage, bonus to-hit,
 //   damage tetap, dadu damage tambahan, atau dadu tambahan pada d20 (Bless +1d4). "once" = mati sendiri setelah dipakai.
 // - "use": tombol sekali klik yang memakai resource dan dicatat di chat (Second Wind, Action Surge, Turn Undead, ...).
-// - Buff dari sekutu (Bless, Guidance, Shield of Faith) tersedia untuk semua karakter.
+// - Ketersediaan buff sekutu mengikuti spell yang dimiliki karakter dalam room.
 // - Fitur pasif ditampilkan sebagai penanda; sebagian diterapkan otomatis (Danger Sense).
 import { catalogFor, ITEM_BONUSES, type Character, type MagicItem } from './characters.js';
 import { resources } from './resources.js';
@@ -35,12 +35,14 @@ export type EffectDef = {
 export type PassiveDef = { id: string; name: string; note: string };
 
 // Spell yang dimiliki karakter (prepared, dikenal, atau cantrip).
-const knows = (c: C, id: string) => !!(c.sheet.prepared?.includes(id) || c.sheet.spells?.includes(id) || c.sheet.cantrips?.includes(id) || c.build.spells?.includes(id));
+const knows = (c: C, id: string) => !!(c.sheet.prepared?.includes(id) || c.sheet.spells?.includes(id) || c.sheet.cantrips?.includes(id) || c.build.spells?.includes(id) || c.build.cantrips?.includes(id) || c.build.prepared?.includes(id));
 const mod = (c: C, a: keyof Character['sheet']['modifiers']) => c.sheet.modifiers[a];
 const atLeast1 = (n: number) => Math.max(1, n);
 // XPHB Barbarian: Rage Damage +2 (lv 1–8), +3 (9–15), +4 (16+).
 export const rageBonus = (level: number) => (level >= 16 ? 4 : level >= 9 ? 3 : 2);
 const martialDie = (level: number) => (level >= 17 ? 12 : level >= 11 ? 10 : level >= 5 ? 8 : 6);
+const shieldOfFaithId = 'shield-of-faith';
+const shieldOfFaithAc = 2;
 const inspirationDie = (level: number) => (level >= 15 ? 12 : level >= 10 ? 10 : level >= 5 ? 8 : 6);
 
 export function effectsFor(c: C): EffectDef[] {
@@ -189,9 +191,17 @@ export function effectsFor(c: C): EffectDef[] {
     note: '+1d4 pada attack roll dan saving throw (dari spell sekutu, 1 menit).' });
   add({ id: 'guidance', name: 'Guidance', group: 'ally', d20: { dice: { count: 1, sides: 4, type: 'Guidance' }, on: ['check'] },
     note: '+1d4 pada ability check (dari spell sekutu, 1 menit).' });
-  add({ id: 'shield-of-faith', name: 'Shield of Faith', group: 'ally',
-    note: '+2 AC selama 10 menit (dari spell sekutu). Ingat tambahkan saat diserang.' });
+  add({ id: shieldOfFaithId, name: 'Shield of Faith', group: 'ally',
+    note: `+${shieldOfFaithAc} AC selama 10 menit (dari spell sekutu). Bonus dihitung otomatis saat aktif.` });
   return L;
+}
+
+export function availableAllyBuffIds(party: readonly C[]): string[] {
+  const first = party[0];
+  if (!first) return [];
+  return effectsFor(first)
+    .filter(effect => effect.group === 'ally' && party.some(character => knows(character, effect.spell ?? effect.id)))
+    .map(effect => effect.id);
 }
 
 // Fitur pasif yang selalu berlaku (penanda; Danger Sense diterapkan otomatis saat roll).
@@ -211,6 +221,7 @@ export function passivesFor(c: C): PassiveDef[] {
 }
 
 export const isActive = (c: Pick<Character, 'active'>, id: string) => !!c.active?.includes(id);
+export const shieldOfFaithAcBonus = (c: Pick<Character, 'active'>) => isActive(c, shieldOfFaithId) ? shieldOfFaithAc : 0;
 // Efek menyala? Efek konsentrasi mengikuti konsentrasi di sheet (mis. dipilih lewat spellbook, putus saat HP 0).
 export function isOn(c: C & Partial<Pick<Character, 'concentration'>>, e: EffectDef) {
   if (e.concentration) return !!e.spell && c.concentration === e.spell;
@@ -314,9 +325,12 @@ function freeSlot(c: Character, from: number) {
 }
 
 // Nyalakan/matikan atau pakai fitur. Mengembalikan pesan galat, atau catatan untuk chat saat berhasil.
-export function toggleEffect(c: Character, id: string, on: boolean, roll: (sides: number) => number = (s) => 1 + Math.floor(Math.random() * s)): { error: string } | { note: string } {
+export function toggleEffect(c: Character, id: string, on: boolean, roll: (sides: number) => number = (s) => 1 + Math.floor(Math.random() * s), party?: readonly C[]): { error: string } | { note: string } {
   const info = effectsFor(c).find((e) => e.id === id);
   if (!info) return { error: 'Fitur ini tidak tersedia untuk karakter ini.' };
+  if (on && !isOn(c, info) && info.group === 'ally' && party && !availableAllyBuffIds(party).includes(id)) {
+    return { error: 'Tidak ada karakter dalam party yang memiliki spell buff ini.' };
+  }
   const use = info.kind === 'use';
   const active = new Set(c.active || []);
   if (!use && on === isOn(c, info)) return { note: '' };

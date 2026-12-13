@@ -6,6 +6,7 @@ import type { BoardToken, MinigameAreaShape } from '../server/tabletop';
 import './minigames.css';
 import Crossword from './Crossword';
 import WordSearch from './WordSearch';
+import Poster from './Poster';
 import FalseScore from './FalseScore';
 import CoopPuzzle from './CoopPuzzle';
 import WallClock from './WallClock';
@@ -181,7 +182,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
           <div className="minigame-token-list">{games.map(item => {
             const isArea = areaTools?.tokens.some(token => token.id === item.tokenId);
             return <div className={areaTools ? 'minigame-list-with-area' : undefined} key={item.tokenId}>
-              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' ? ` · ronde ${item.round}` : ''}</button>
+              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' ? ` · ronde ${item.round}` : ''}</button>
               {areaTools && <button type="button" disabled={disabled} title={isArea ? 'Gambar ulang dengan bentuk terpilih' : 'Ubah token menjadi area klik'} onClick={() => drawArea(item.kind, item.tokenId)}>{isArea ? 'Gambar ulang' : 'Jadikan area'}</button>}
               <button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} disabled={disabled} onClick={() => remove(item)}>Hapus</button>
             </div>;
@@ -202,7 +203,11 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup tes audio">Tutup</button></header>
       <AudioTestPlayer key={game.tokenId} />
     </dialog>}
-    {game && game.kind !== 'audiotest' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
+    {game?.kind === 'poster' && <dialog ref={dialog} className="minigame-dialog poster-dialog" onCancel={onClose} aria-labelledby="minigame-title">
+      <header><h2 id="minigame-title">Poster</h2><button type="button" onClick={onClose}>Tutup</button></header>
+      <Poster key={game.tokenId} tokenId={game.tokenId} images={game.posterImages ?? []} dm={dm} connected={connected} socket={socket} upload={uploadPuzzle} />
+    </dialog>}
+    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup permainan">Tutup</button></header>
       <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' || game.kind === 'falsescore' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
       {!connected && <p role="status">Koneksi terputus. Menunggu sambungan kembali.</p>}

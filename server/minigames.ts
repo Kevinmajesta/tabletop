@@ -93,6 +93,7 @@ function bombModules(randomInt: (max: number) => number): BombModule[] {
 export type Game = {
   coop?: CoopState; scale?: ScaleState; journal?: JournalState; cryptex?: CryptexState; whodunit?: WhodunitState; lock?: LockState; tiles?: TileState; ritual?: RitualState | RitualView; lich?: LichState | LichView; lichHolders?: number[]; mirrors?: MirrorState; wirehack?: WireState; tavern?: TavernState; alchemy?: AlchemyState; potion?: PotionState; compass?: CompassState; runes?: RuneState; shift?: ShiftState; jigsaw?: JigsawState; jigsawSetup?: JigsawConfig; quiz?: QuizState;
   tokenId: string; kind: GameKind; round: number; phase: 'waiting' | 'open' | 'finished';
+  posterImages?: string[];
   players: string[]; scores: Record<string, number>; choices: Record<string, string>;
   result: string;
   board: string[]; turn: number; moveHistory?: number[];
@@ -173,7 +174,27 @@ function nextQuickMath(game: Game, randomInt: (max: number) => number) {
   game.question = `${a} ${['+', '−', '×'][operation]} ${b}`;
   game.answer = operation === 0 ? a + b : operation === 1 ? a - b : a * b;
 }
+export function isPosterUpload(url: unknown): url is string {
+  return typeof url === 'string' && /^\/uploads\/[a-f0-9-]{36}\.(png|jpg|webp)$/.test(url);
+}
+
 export function gameAction(game: Game, playerId: string, dm: boolean, action: Record<string, unknown>, randomInt?: (max: number) => number): string | null {
+  if (game.kind === 'poster') {
+    if (!dm) return 'Hanya DM boleh mengatur foto poster.';
+    const { type, url } = action;
+    const images = game.posterImages ?? [];
+    if (!isPosterUpload(url)) return 'Foto poster tidak valid.';
+    if (type === 'poster:add') {
+      if (!images.includes(url)) game.posterImages = [...images, url];
+    } else if (type === 'poster:remove') {
+      game.posterImages = images.filter(image => image !== url);
+    } else if (type === 'poster:first' && images.includes(url)) {
+      game.posterImages = [url, ...images.filter(image => image !== url)];
+    } else {
+      return 'Aksi poster tidak tersedia.';
+    }
+    return null;
+  }
   if (game.kind === 'cooprooms') return coopAction(game, playerId, dm, action);
   if (game.kind === 'wirehack' && String(action.type).startsWith('wire:')) return wireAction(game, playerId, dm, action, randomInt);
   // Log Ruang Cermin Cahaya menyimpan penanda @indeks; tampilan menggantinya dengan nama pemain.

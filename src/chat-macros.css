@@ -28,3 +28,13 @@
 @keyframes macro-wave { 25% { transform: rotate(-14deg); } 75% { transform: rotate(14deg); } }
 @media (prefers-reduced-motion: reduce) { .app-shell .message-status.hand svg { animation: none; } }
 .app-shell .chat-macros button { flex: 1 1 auto; white-space: nowrap; }
+
+.app-shell .chat-recipient { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; padding: 4px 16px 0; color: #cbbd9f; font-size: 12px; }
+.app-shell .chat-recipient select { min-width: 0; width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid #584a64; border-radius: 6px; background: #1d1722; color: #f0e6f4; }
+.app-shell .chat-recipient small { grid-column: 2; color: #c5a9d4; font-size: 11px; }
+.app-shell .chat-recipient + .chat-compose { margin-top: 6px; }
+.app-shell .chat-compose.whisper { border-color: #9874aa; }
+.app-shell .message.whisper .message-avatar { color: #efdcf4; background: #483652; }
+.app-shell .message.whisper .message-text { padding: 7px 9px; border: 1px solid #584a64; border-radius: 6px; background: #271e2d; }
+.app-shell .message-whisper-label { margin-bottom: 4px; color: #d9b7e8; font-size: 11px; overflow-wrap: anywhere; }
+.app-shell .chat-whisper-error { margin: 6px 16px 0; color: #ffb7aa; font-size: 12px; }

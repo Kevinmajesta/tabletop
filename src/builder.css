@@ -499,6 +499,10 @@
 .bag-results button.on{border-color:#d6ae72;background:#d6ae7222}
 .bag-results small{color:#9fe2b3;font-size:10px;font-weight:700}
 .bag-results span{grid-column:1/-1;color:#a9a397;font-size:11px}
+.bag-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.bag-filters label,.bag-filters select{min-width:0}
+.bag-pagination{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:7px;font-size:12px}
+.bag-pagination span{margin-right:auto;color:#a9a397}
 .bag-custom{display:grid;grid-template-columns:2fr 1fr;gap:6px}
 .bag-count{display:flex !important;align-items:center;gap:6px;margin-right:auto}
 .bag-count input{width:64px}

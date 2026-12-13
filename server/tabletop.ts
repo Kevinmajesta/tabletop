@@ -1,9 +1,63 @@
 export type Point = { x: number; y: number };
+export const playerColors = [
+  ["Merah", "#ff6b6b"], ["Jingga", "#ffab59"], ["Emas", "#ffd66b"],
+  ["Hijau", "#71e68b"], ["Sian", "#57e4ee"], ["Biru", "#83adff"],
+  ["Ungu", "#c99bff"], ["Merah muda", "#ff99d5"], ["Putih", "#f4f0e7"],
+] as const;
+export type PlayerColor = `#${string}`;
+export type PlayerColorKey = "diceColor" | "diceNumberColor" | "pointerColor";
+export const isPlayerColor = (value: unknown): value is PlayerColor => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
+const automaticDiceColors = [0xe07a5f, 0x4d96ff, 0x6bcb77, 0xc77dff, 0xffc857, 0xf28482];
+export function resolveDiceColor(playerId: string, color?: PlayerColor) {
+  if (isPlayerColor(color)) return Number.parseInt(color.slice(1), 16);
+  const index = [...playerId].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return automaticDiceColors[index % automaticDiceColors.length];
+}
+export const diceSkins = [
+  { id: "classic", label: "Classic" },
+  { id: "marble", label: "Prime", theme: "prime", rarity: 2 },
+  { id: "metal", label: "Reaver", theme: "reaver", rarity: 2 },
+  { id: "stars", label: "Oni", theme: "oni", rarity: 2 },
+  { id: "lava", label: "Elderflame", theme: "elderflame", rarity: 3 },
+  { id: "frost", label: "Ion", theme: "ion", rarity: 2 },
+  { id: "wood", label: "Gaia's Vengeance", theme: "gaia", rarity: 2 },
+  { id: "carbon", label: "Singularity", theme: "singularity", rarity: 3 },
+  { id: "ceramic", label: "Sovereign", theme: "sovereign", rarity: 1 },
+  { id: "scales", label: "RGX 11z Pro", theme: "rgx", rarity: 3 },
+  { id: "runes", label: "Forsaken", theme: "forsaken", rarity: 1 },
+  { id: "circuit", label: "Glitchpop", theme: "glitchpop", rarity: 3 },
+  { id: "contours", label: "Origin", theme: "origin", rarity: 1 },
+  { id: "mosaic", label: "Spectrum", theme: "spectrum", rarity: 3 },
+  { id: "terrazzo", label: "Magepunk", theme: "magepunk", rarity: 2 },
+  { id: "geode", label: "ChronoVoid", theme: "chronovoid", rarity: 2 },
+  { id: "cracks", label: "Araxys", theme: "araxys", rarity: 3 },
+  { id: "waves", label: "Neptune", theme: "neptune", rarity: 1 },
+  { id: "sand", label: "Recon", theme: "recon", rarity: 0 },
+  { id: "nebula", label: "Prelude to Chaos", theme: "prelude", rarity: 3 },
+  { id: "pixel", label: "BlastX", theme: "blastx", rarity: 1 },
+  { id: "honeycomb", label: "Protocol 781-A", theme: "protocol", rarity: 3 },
+  { id: "weave", label: "Neo Frontier", theme: "frontier", rarity: 2 },
+  { id: "stripes", label: "Prime//2.0", theme: "prime2", rarity: 2 },
+  { id: "sunburst", label: "Sentinels of Light", theme: "sentinels", rarity: 2 },
+  { id: "bloom", label: "Mystbloom", theme: "mystbloom", rarity: 3 },
+  { id: "kuronami", label: "Kuronami", theme: "kuronami", rarity: 3 },
+  { id: "imperium", label: "Imperium", theme: "imperium", rarity: 2 },
+  { id: "ruination", label: "Ruination", theme: "ruination", rarity: 2 },
+  { id: "radiant-crisis", label: "Radiant Crisis 001", theme: "crisis", rarity: 1 },
+  { id: "arcade", label: "Radiant Entertainment System", theme: "arcade", rarity: 2 },
+  { id: "overdrive", label: "Overdrive", theme: "overdrive", rarity: 1 },
+  { id: "cryostasis", label: "Cryostasis", theme: "cryostasis", rarity: 1 },
+  { id: "celestial", label: "Celestial", theme: "celestial", rarity: 0 },
+  { id: "sakura", label: "Sakura", theme: "sakura", rarity: 0 },
+  { id: "aristocrat", label: "Aristocrat", theme: "aristocrat", rarity: 0 },
+] as const;
+export type DiceSkin = (typeof diceSkins)[number]["id"];
+export const isDiceSkin = (value: unknown): value is DiceSkin => diceSkins.some(skin => skin.id === value);
 export type MinigameAreaShape = 'ellipse' | 'rect' | 'polygon';
 export type MinigameArea = { shape: MinigameAreaShape; points: Point[] };
 export const MAX_MINIGAME_AREA_POINTS = 160;
 
-export function areaBounds(points: Point[]) {
+export function areaBounds(points: readonly Point[]) {
   const left = Math.min(...points.map(point => point.x));
   const right = Math.max(...points.map(point => point.x));
   const top = Math.min(...points.map(point => point.y));
@@ -47,6 +101,8 @@ export function insideMinigameArea({ x, y }: Point, { shape, points }: MinigameA
   return inside;
 }
 export type Grid = { columns: number; distance: number; unit: 'ft' | 'm'; diagonal: 'grid' | 'euclidean'; width: number; height: number; offsetX: number; offsetY: number };
+const erasableKinds = new Set(["draw", "circle", "cone", "rect", "line", "text"]);
+export const isErasableMark = (mark: Pick<Mark, "kind">) => erasableKinds.has(mark.kind);
 // kind 'draw' = goresan pensil bebas: titik-titiknya di points, warnanya di text (#rrggbb).
 export type Mark = { id: string; ownerId: string; kind: 'line' | 'circle' | 'cone' | 'rect' | 'text' | 'draw' | 'wall' | 'door' | 'window' | 'light' | 'reveal'; a: Point; b: Point; text: string; open?: boolean; locked?: boolean; points?: Point[]; radius?: number; off?: boolean };
 // Cahaya di peta: radius (satuan grid), off = dimatikan.
@@ -54,8 +110,48 @@ export const lampRadius = (m: Mark, grid: Grid) => m.radius ?? distance(m.a, m.b
 // Efek suasana di atas peta, dipilih DM per scene.
 export const weathers = ['rain', 'storm', 'snow', 'fog', 'night', 'torch'] as const;
 export type Weather = typeof weathers[number];
-export type Scene = { id: string; name: string; map: string | null; mapScale?: number; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; thread?: Thread; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
-export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; minigameArea?: MinigameArea; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
+export type Scene = { id: string; name: string; map: string | null; mapScale?: number; pairedSceneId?: string; tokens: BoardToken[]; grid: Grid; marks: Mark[]; fog: boolean; vision: boolean; daylight: boolean; weather?: Weather; gridHidden?: boolean; walkMeter?: boolean; walkLimit?: number; walked?: Record<string, number>; thread?: Thread; minefield?: import('./minefield.js').Minefield; runeAltar?: import('./rune-altar.js').RuneAltar; combat: { active: boolean; round: number; turn: number; ids: string[] } };
+export type BoardToken = Point & { id: string; name: string; image: string; ownerId: string; minigame?: import('./minigames.js').GameKind; attachedTo?: string; minigameArea?: MinigameArea; size?: number; hp?: number; maxHp?: number; conditions?: string[]; initiative?: number; dead?: boolean; hidden?: boolean; visionRange?: number; visionSource?: boolean; lightRange?: number; lightShape?: 'cone'; lightAngle?: number; lightDir?: number; rotation?: number; flipped?: true; movable?: true; prop?: true; aspect?: number; characterId?: string; characterRevision?: number; ac?: number; initBonus?: number; monster?: string };
+export type TokenStep = Point & { id: string };
+
+export function translatePartyGroup(tokens: readonly TokenStep[], dx: number, dy: number): TokenStep[] {
+  const { left, top, width, height } = areaBounds(tokens);
+  const stepX = Math.max(-left, Math.min(100 - left - width, dx));
+  const stepY = Math.max(-top, Math.min(100 - top - height, dy));
+  return tokens.map(({ id, x, y }) => ({ id, x: x + stepX, y: y + stepY }));
+}
+
+export function attachmentPartner(tokens: readonly BoardToken[], token: BoardToken) {
+  return tokens.find(other => other.id === token.attachedTo || other.attachedTo === token.id);
+}
+
+export function attachmentMoves(tokens: readonly BoardToken[], requested: readonly TokenStep[]) {
+  if (!tokens.some(token => token.attachedTo)) return { moves: requested, carried: new Set<string>() };
+  const byId = new Map(tokens.map(token => [token.id, token]));
+  const passengers = new Map(tokens.filter(token => token.attachedTo).map(token => [token.attachedTo, token]));
+  const requestedIds = new Set(requested.map(move => move.id));
+  const moves: TokenStep[] = [];
+  const carried = new Set<string>();
+  for (const move of requested) {
+    const token = byId.get(move.id);
+    const carrier = token?.attachedTo && byId.get(token.attachedTo);
+    if (carrier) {
+      if (!requestedIds.has(carrier.id)) return null;
+      continue;
+    }
+    const passenger = passengers.get(move.id);
+    if (!token || !passenger) { moves.push(move); continue; }
+    const clamp = (delta: number, a: number, b: number) => Math.max(-Math.min(a, b), Math.min(100 - Math.max(a, b), delta));
+    const dx = clamp(move.x - token.x, token.x, passenger.x);
+    const dy = clamp(move.y - token.y, token.y, passenger.y);
+    moves.push({ id: token.id, x: token.x + dx, y: token.y + dy });
+    moves.push({ id: passenger.id, x: passenger.x + dx, y: passenger.y + dy });
+    carried.add(passenger.id);
+  }
+  return { moves, carried };
+}
+export const canMoveToken = (token: Pick<BoardToken, 'ownerId' | 'movable' | 'minigame' | 'hidden'>, playerId: string, dm: boolean, playerOwned = false) =>
+  dm || token.ownerId === playerId || (!token.minigame && !token.hidden && (token.movable === true || playerOwned));
 export const canRotateToken = (token: Pick<BoardToken, 'ownerId' | 'movable' | 'minigame'>, playerId: string, dm: boolean) =>
   !token.minigame && (dm || token.ownerId === playerId || token.movable === true);
 // Batas posisi (persen peta) untuk gambar peta/prop: boleh keluar dari tabel sampai 1,5× ukuran peta.
@@ -65,7 +161,11 @@ export const offTableAllowed = (t: { prop?: true; minigame?: string }) => !!t.pr
 // Token minigame di luar tabel tidak terhalang dinding/kabut: selalu terlihat (kecuali disembunyikan GM).
 export const offTable = (p: Point) => p.x < 0 || p.x > 100 || p.y < 0 || p.y > 100;
 export const seesToken = (t: BoardToken, scene: Scene, playerId: string) => (!!t.minigame && offTable(t)) || visible(t, scene, playerId);
-export const conditions = ['Prone', 'Poisoned', 'Stunned', 'Blinded', 'Restrained', 'Unconscious', 'Defeated'];
+export const conditions = [
+  'Blinded', 'Charmed', 'Deafened', 'Exhaustion', 'Frightened',
+  'Grappled', 'Incapacitated', 'Invisible', 'Paralyzed', 'Petrified',
+  'Poisoned', 'Prone', 'Restrained', 'Stunned', 'Unconscious', 'Defeated',
+];
 export const MAX_SCENES = 50;
 export function newScene(name: string, id: string): Scene {
   return { id, name, map: null, tokens: [], grid: { columns: 20, distance: 5, unit: 'ft', diagonal: 'grid', width: 1200, height: 800, offsetX: 0, offsetY: 0 }, marks: [], fog: false, vision: false, daylight: true, combat: { active: false, round: 1, turn: 0, ids: [] } };

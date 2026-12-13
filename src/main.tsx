@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from 'react-dom';
 import { io, type Socket } from "socket.io-client";
@@ -19,6 +19,7 @@ import {
   LogIn,
   Footprints,
   Rows2,
+  Columns2,
   MessageCircle,
   Minus,
   MousePointer2,
@@ -49,6 +50,10 @@ import DieIcon from "./DieIcon";
 import RollCard from "./RollCard";
 import RuleSearch from "./RuleSearch";
 import TokenVisionSettings from "./TokenVisionSettings";
+import AdjacentMap, { type AdjacentMapHandle } from "./AdjacentMap";
+import { adjacentMapLayout, boundMapPan, cameraTransform, readSurfaceCamera, type CanvasInput } from "./map-layout";
+import { tokenLayoutStyle } from "./token-layout";
+import TokenConditionPicker, { TokenConditionBadge } from "./TokenConditions";
 import TokenLibrary, { LIBRARY_DRAG, type LibraryItem } from "./TokenLibrary";
 import { RestControl, RestOverlay, type RestState } from "./RestScreen";
 import "./table-polish.css";
@@ -58,10 +63,11 @@ import "./dice-panel.css";
 import "./chat-macros.css";
 import "./split-party.css";
 const AnimatedDiceScene = lazy(() => import("./DiceScene"));
+const DiceAppearancePreview = lazy(() => import("./DiceScene").then(module => ({ default: module.DiceAppearancePreview })));
 const NaturalRollEffect = lazy(() => import("./NaturalRollEffect"));
 const BoardTools = lazy(() => import("./BoardTools"));
 const Minigames = lazy(() => import("./Minigames"));
-function DiceScene(props: { roll: DiceRoll; onComplete: () => void; color?: number }) {
+function DiceScene(props: { roll: DiceRoll; onComplete: () => void; color?: number; numberColor?: PlayerColor; skin?: DiceSkin }) {
   const instant = localStorage.getItem("meja-dice-animation") === "off";
   useEffect(() => {
     if (instant) props.onComplete();
@@ -92,7 +98,7 @@ function DiceOverlay({ children }: { children: React.ReactNode }) {
 import type { Game } from '../server/minigames';
 import { gameCatalog } from '../server/game-catalog';
 import type { Character } from "../server/characters";
-import { blocksMovement, canRotateToken, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, insideMinigameArea, readMinigameArea, type BoardToken, type MinigameArea, type Scene } from "../server/tabletop";
+import { blocksMovement, canMoveToken, canRotateToken, distance, PROP_MIN, PROP_MAX, offTable, offTableAllowed, walkAllowed, insideMinigameArea, readMinigameArea, attachmentPartner, attachmentMoves, translatePartyGroup, type BoardToken, type MinigameArea, type Scene } from "../server/tabletop";
 import { MinigameAreas, type AreaDrawing } from "./MinigameAreas";
 import { MinefieldLayer, MinefieldPanel, type MineBurst, type MineMode } from "./Minefield";
 import { pathCells, type Cell } from "../server/minefield";
@@ -101,6 +107,11 @@ import { RuneAltarLayer, RuneAltarPanel } from "./RuneAltar";
 const freeOf = (t?: { prop?: true; minigame?: string }) => (t?.prop ? true : t?.minigame ? ("edge" as const) : false);
 import type { DiceRoll } from "../server/dice-physics";
 import { randomId } from "./random-id";
+import { PlayerColorPicker } from "./PlayerColorPalette";
+import { resolveDiceColor, type DiceSkin, type PlayerColor, type PlayerColorKey } from "../server/tabletop";
+import DiceCasePanel, { type CaseReply } from "./DiceCasePanel";
+import type { DiceCase } from "../server/dice-case";
+import { automaticDiceNumberColor, diceSkinPreview } from "./dice-skins";
 
 const MAP_MIN_ZOOM = 0.5;
 const MAP_MAX_ZOOM = 10;
@@ -110,22 +121,29 @@ const rotationDegrees = (angle: number) => ((Math.round(angle) % 360) + 360) % 3
 const pointerBearing = (x: number, y: number) => Math.atan2(y, x) * 180 / Math.PI;
 
 type Token = BoardToken;
+type TokenMove = Pick<Token, "id" | "x" | "y">;
+type TokenPreview = TokenMove & { sceneId: string; request: number };
+
+function withTokenPositions(room: Room | null, moves: readonly TokenMove[]) {
+  if (!room || !moves.length) return room;
+  const positions = new Map(moves.map(move => [move.id, move]));
+  let changed = false;
+  const tokens = room.tokens.map(token => {
+    const move = positions.get(token.id);
+    if (!move || (token.x === move.x && token.y === move.y)) return token;
+    changed = true;
+    return { ...token, x: move.x, y: move.y };
+  });
+  return changed ? { ...room, tokens, scenes: room.scenes?.map(scene => scene.id === room.activeSceneId ? { ...scene, tokens } : scene) } : room;
+}
 // Gambar token: putaran (non-prop; prop diputar di wadahnya) lalu cermin kiri-kanan.
 function tokenImageTransform(token: Token): React.CSSProperties | undefined {
   const parts = [token.rotation && !token.prop ? `rotate(${token.rotation}deg)` : "", token.flipped ? "scaleX(-1)" : ""].filter(Boolean);
   return parts.length ? { transform: parts.join(" ") } : undefined;
 }
-const conditionDescriptions: Record<string, string> = {
-  Prone: "Prone: hanya crawl; serangan melee dari dekat mendapat advantage.",
-  Poisoned: "Poisoned: disadvantage pada attack roll dan ability check.",
-  Stunned: "Stunned: tidak bisa bergerak atau bertindak; serangan terhadapmu advantage.",
-  Blinded: "Blinded: tidak bisa melihat; attack-mu disadvantage, serangan terhadapmu advantage.",
-  Restrained: "Restrained: speed 0; attack-mu disadvantage, serangan terhadapmu advantage.",
-  Unconscious: "Unconscious: incapacitated dan prone; serangan dari dekat critical jika mengenai.",
-  Defeated: "Defeated: keluar dari combat.",
-};
 type Message = {
   id: string;
+  whisperTo?: { id: string; name: string };
   name: string;
   text: string;
   time: number;
@@ -143,14 +161,16 @@ type Room = {
   scenes?: Scene[];
   activeSceneId?: string;
   publishedSceneId?: string;
+  pairedScene?: { id: string; name: string; aspect: number } | null;
   playerScenes?: Record<string, string>;
   shownImage?: string | null;
   ambience?: { url: string; name: string } | null;
   rest?: RestState | null;
   library?: LibraryItem[];
   characters?: Character[];
+  allyBuffs?: string[];
   minigames?: Game[];
-  members: { id: string; name: string; online: boolean; dm: boolean; status?: "afk" | "hand" }[];
+  members: { id: string; name: string; online: boolean; dm: boolean; status?: "afk" | "hand"; diceColor?: PlayerColor; diceNumberColor?: PlayerColor; pointerColor?: PlayerColor; diceSkin?: DiceSkin; diceCase?: Omit<DiceCase, "grants"> }[];
 };
 type Identity = {
   name: string;
@@ -165,6 +185,7 @@ const identityKey = (id: string) => `meja-petualang:${id}`;
 // Layar terbelah DM: tiap panel adalah jendela aplikasi sendiri (?view=<scene>&embed=1) dengan scene pilihannya.
 const urlParams = new URLSearchParams(location.search);
 const embedded = urlParams.get("embed") === "1";
+const surfaceMode = embedded && urlParams.get('surface') === '1';
 const viewScene = { current: urlParams.get("view") || "" };
 const readIdentity = (id: string): Identity | null => {
   try {
@@ -252,7 +273,13 @@ function LobbyNamePicker({ names, name, disabled, onSelect }: {
 
 function App() {
   const [roomId, setRoomId] = useState(getRoomId);
-  const [room, setRoom] = useState<Room | null>(null);
+  const [serverRoom, setRoom] = useState<Room | null>(null);
+  const pendingTokenMoves = useRef(new Map<string, TokenPreview>());
+  const [tokenPreviews, setTokenPreviews] = useState<ReadonlyMap<string, TokenPreview>>(pendingTokenMoves.current);
+  const moveRequestId = useRef(0);
+  const room = useMemo(() => tokenPreviews.size
+    ? withTokenPositions(serverRoom, [...tokenPreviews.values()].filter(move => move.sceneId === serverRoom?.activeSceneId))
+    : serverRoom, [serverRoom, tokenPreviews]);
   const [identity, setIdentity] = useState<Identity | null>(() =>
     readIdentity(getRoomId()),
   );
@@ -267,6 +294,16 @@ function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [chat, setChat] = useState("");
+  const [chatRecipient, setChatRecipient] = useState("");
+  const [whisperSending, setWhisperSending] = useState(false);
+  const [whisperError, setWhisperError] = useState("");
+  const chatRecipientExists = !chatRecipient || !!room?.members.some(member => member.id === chatRecipient);
+  useEffect(() => {
+    setChat("");
+    setChatRecipient("");
+    setWhisperSending(false);
+    setWhisperError("");
+  }, [roomId, identity]);
   const [selected, setSelected] = useState<string | null>(null);
   // Seleksi grup: Ctrl+klik token atau Shift+seret kotak di peta. Seret salah satu anggota memindahkan semuanya.
   const [group, setGroup] = useState<string[]>([]);
@@ -277,8 +314,8 @@ function App() {
   // Altar Rune: GM sedang memilih letak (klik kotak kiri-atas).
   const [altarPick, setAltarPick] = useState(false);
   const [mineBursts, setMineBursts] = useState<(MineBurst & { sceneId: string })[]>([]);
-  const groupDrag = useRef<{ lead: { x: number; y: number }; prop: boolean | "edge"; members: { id: string; x: number; y: number; prop: boolean }[] } | null>(null);
-  const groupPositions = useRef<{ id: string; x: number; y: number }[] | null>(null);
+  const groupDrag = useRef<{ lead: { x: number; y: number }; prop: boolean | "edge"; together: boolean; members: { id: string; x: number; y: number; prop: boolean }[] } | null>(null);
+  const dragPositions = useRef<TokenMove[]>([]);
   const [openMinigame, setOpenMinigame] = useState<string | null>(null);
   const [areaDrawing, setAreaDrawing] = useState<AreaDrawing | null>(null);
   const [showMinigameAreas, setShowMinigameAreas] = useState(false);
@@ -288,6 +325,7 @@ function App() {
   const [panelOpen, setPanelOpen] = useState(() => !embedded && window.innerWidth >= 900);
   // Dua meja (GM): meja bawah menampilkan scene kedua di bawah meja utama; menu tetap satu untuk meja atas.
   const [dualScene, setDualScene] = useState<string | null>(null);
+  const [pairingScene, setPairingScene] = useState(false);
   const [mapTool, setMapTool] = useState<"select" | "pan">("select");
   const [toolsOpen, setToolsOpen] = useState(false);
   const [imageOpen, setImageOpen] = useState(true);
@@ -306,9 +344,42 @@ function App() {
     localStorage.setItem("meja-audio-volume", String(audioVolume));
   }, [room?.ambience?.url, audioMuted, audioVolume]);
   const [zoom, setZoom] = useState(1);
+  const [sharedZoom, setSharedZoom] = useState(1);
+  const [surfaceSize, setSurfaceSize] = useState<{ width: number; height: number } | null>(null);
+  const surfaceSizeRef = useRef(surfaceSize);
+  const sharedZoomRef = useRef(1);
+  const surfacePanDistance = useRef(0);
+  const surfacePanOrigin = useRef({ x: 0, y: 0 });
+  const surfacePanLast = useRef({ x: 0, y: 0 });
+  const renderZoom = surfaceMode ? sharedZoom : zoom;
   const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const panRef = useRef({ x: 0, y: 0 });
+  const worldRef = useRef<HTMLDivElement>(null);
+  const adjacentMapRef = useRef<AdjacentMapHandle>(null);
+  const cameraBounds = useRef({ viewport: { width: 1200, height: 800 }, world: { width: 1200, height: 800, primaryWidth: 1200, secondaryLeft: 1200 } });
+  const cameraFrame = useRef<number | null>(null);
+  useEffect(() => {
+    const cancelFrames = () => {
+      if (cameraFrame.current !== null) cancelAnimationFrame(cameraFrame.current);
+      cameraFrame.current = null;
+    };
+    // Strict Mode and Fast Refresh reuse these refs after effect cleanup.
+    cancelFrames();
+    setPan(current => current);
+    return cancelFrames;
+  }, []);
+  function setPan(next: { x: number; y: number } | ((current: { x: number; y: number }) => { x: number; y: number })) {
+    if (surfaceMode) return;
+    const proposed = typeof next === 'function' ? next(panRef.current) : next;
+    if (!Number.isFinite(proposed.x) || !Number.isFinite(proposed.y)) return;
+    panRef.current = boundMapPan(proposed, cameraBounds.current.viewport, cameraBounds.current.world, zoomRef.current);
+    if (cameraFrame.current !== null) return;
+    cameraFrame.current = requestAnimationFrame(() => {
+      cameraFrame.current = null;
+      if (worldRef.current) worldRef.current.style.transform = cameraTransform(panRef.current, zoomRef.current);
+      adjacentMapRef.current?.paint(panRef.current, zoomRef.current);
+    });
+  }
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [mapSize, setMapSize] = useState({ width: 1200, height: 800 });
   const [uploading, setUploading] = useState(false);
@@ -350,6 +421,8 @@ function App() {
     text: string;
     roll: DiceRoll;
     color: number;
+    numberColor?: PlayerColor;
+    skin?: DiceSkin;
     revealed: boolean;
     revealedAt?: number;
   };
@@ -373,6 +446,18 @@ function App() {
     startY: number;
   } | null>(null);
   const messagesEnd = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const release = (event: Event) => {
+      const drag = panning.current;
+      if (!drag || ('pointerId' in event && event.pointerId !== drag.pointerId)) return;
+      if (surfaceMode) sendSurfacePan('pan-end', { pointerId: drag.pointerId, clientX: surfacePanLast.current.x, clientY: surfacePanLast.current.y, type: 'pointercancel' });
+      panning.current = null;
+    };
+    window.addEventListener('blur', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('lostpointercapture', release);
+    return () => { window.removeEventListener('blur', release); window.removeEventListener('pointercancel', release); window.removeEventListener('lostpointercapture', release); };
+  }, []);
   const dragging = useRef<string | null>(null);
   const copiedToken = useRef<string | null>(null);
   const lastTokenMove = useRef(0);
@@ -433,6 +518,25 @@ function App() {
     }
   }
   const activeScene = room?.scenes?.find((s) => s.id === room.activeSceneId);
+  const myColors = room?.members.find(member => member.id === identity?.playerId);
+  const selectedDiceSkin = myColors?.diceSkin ?? "classic";
+  const diceBodyColor = resolveDiceColor(identity?.playerId ?? "", myColors?.diceColor);
+  const diceBodyHex: PlayerColor = `#${diceBodyColor.toString(16).padStart(6, "0")}`;
+  const diceNumberFallback = automaticDiceNumberColor(diceBodyColor, selectedDiceSkin);
+  const selectedDiceTexture = diceOpen ? diceSkinPreview(selectedDiceSkin) : undefined;
+  function changePlayerColor(key: PlayerColorKey, color: PlayerColor | null) {
+    libraryCall("member:color", { key, color }, "Warna gagal disimpan.");
+  }
+  function requestPlayerAction(event: string, payload: unknown): Promise<CaseReply> {
+    return new Promise((resolve, reject) => {
+      const socket = socketRef.current;
+      if (!socket?.connected) return reject(new Error("Connection lost. Reconnect and try again."));
+      socket.timeout(8000).emit(event, payload, (timeout: Error | null, reply?: CaseReply) => {
+        if (timeout || !reply) reject(new Error("No result received yet. Select Retry to check."));
+        else resolve(reply);
+      });
+    });
+  }
   const areaTokens = (room?.tokens || []).filter(token => token.minigameArea && (room?.minigames || []).some(game => game.tokenId === token.id));
   // Jendela layar terbelah: ingat scene yang sedang dibuka supaya tetap sama saat tersambung ulang atau di-refresh.
   useEffect(() => {
@@ -443,7 +547,7 @@ function App() {
     history.replaceState(null, "", url);
   }, [room?.activeSceneId]);
   // Garis grid diatur DM per scene dan berlaku untuk semua pemain.
-  const gridVisible = !activeScene?.gridHidden;
+  const gridVisible = !activeScene?.gridHidden && !surfaceMode && !(!embedded && !dualScene && room?.pairedScene);
   function toggleGrid() {
     if (!isDM || !activeScene) return;
     socketRef.current?.emit("tabletop:action", { type: "scene:settings", sceneId: activeScene.id, gridHidden: gridVisible });
@@ -491,6 +595,41 @@ function App() {
   const nextCombatant = combatants.length > 1 ? combatants[(combatTurn + 1) % combatants.length] : undefined;
   const nextCombatantLabel = nextCombatant && <small>Berikutnya: {nextCombatant.name || "Tanpa nama"}</small>;
   const displayMap = activeScene?.map;
+  const pairedScene = !embedded && !(isDM && dualScene) ? room?.pairedScene : null;
+  function pairScene(id: string | null) {
+    const socket = socketRef.current;
+    if (!isDM || !connected || !activeScene || !socket || pairingScene) return;
+    setPairingScene(true);
+    setError('');
+    socket.timeout(5000).emit('tabletop:action', { type: 'scene:pair', sceneId: activeScene.id, id }, (timeout: Error | null, result?: { ok?: boolean; error?: string }) => {
+      setPairingScene(false);
+      if (timeout || !result?.ok) setError(result?.error || 'Dua map gagal diatur. Coba lagi.');
+      else { zoomRef.current = 1; setZoom(1); setPan({ x: 0, y: 0 }); }
+    });
+  }
+  useEffect(() => {
+    if (!surfaceMode) return;
+    const apply = (value: unknown) => {
+      const camera = readSurfaceCamera(value);
+      if (!camera) return;
+      panRef.current = { x: camera.x, y: camera.y };
+      zoomRef.current = camera.zoom;
+      if (worldRef.current) worldRef.current.style.transform = cameraTransform(panRef.current, camera.zoom);
+      if (surfaceSizeRef.current?.width !== camera.width || surfaceSizeRef.current.height !== camera.height) {
+        surfaceSizeRef.current = { width: camera.width, height: camera.height };
+        setSurfaceSize(surfaceSizeRef.current);
+      }
+      if (sharedZoomRef.current !== camera.zoom) { sharedZoomRef.current = camera.zoom; setSharedZoom(camera.zoom); }
+    };
+    const message = (event: MessageEvent) => {
+      if (event.origin === location.origin && event.source === window.parent && event.data?.type === 'tabletop:canvas-camera') apply(event.data);
+    };
+    const camera = (event: Event) => apply((event as CustomEvent).detail);
+    window.addEventListener('message', message);
+    window.addEventListener('tabletop:canvas-camera', camera);
+    window.parent.postMessage({ type: 'tabletop:canvas-ready' }, location.origin);
+    return () => { window.removeEventListener('message', message); window.removeEventListener('tabletop:canvas-camera', camera); };
+  }, []);
   const columns = activeScene?.grid.columns ?? 20;
   const selectedToken = room?.tokens.find((token) => token.id === selected);
   // Mode klik kotak berakhir saat ladang dihapus, diaktifkan/dikembalikan ke draf, atau scene berganti.
@@ -502,6 +641,18 @@ function App() {
     : [];
   useEffect(() => { setAltarPick(false); }, [activeScene?.id, activeScene?.runeAltar?.armed]);
   const canEditSelected = selectedToken && (isDM || selectedToken.ownerId === identity?.playerId);
+  function canMovePartyToken(token: Token) {
+    return canMoveToken(token, identity?.playerId ?? "", isDM,
+      room?.members.some(member => member.id === token.ownerId && !member.dm) ?? false);
+  }
+  function canGroupToken(token: Token) {
+    return isDM || (!token.minigame && canMovePartyToken(token));
+  }
+  const partyGroup = !isDM && group.length > 1 &&
+    group.every(id => room?.tokens.some(token => token.id === id && !token.prop && !token.minigame &&
+      room.members.some(member => member.id === token.ownerId && !member.dm))) &&
+    room?.tokens.some(token => group.includes(token.id) && token.ownerId === identity?.playerId && !token.prop && !token.minigame) &&
+    room?.tokens.some(token => group.includes(token.id) && token.ownerId !== identity?.playerId);
   const canRotateSelected = selectedToken && canRotateToken(selectedToken, identity?.playerId ?? "", isDM);
   // Stat block yang sedang terbuka ikut pindah ke monster lain yang dipilih DM.
   useEffect(() => {
@@ -557,11 +708,13 @@ function App() {
   useEffect(() => {
     setSelected(null);
     setGroup([]);
+    updateTokenPreviews(new Map());
     setAreaDrawing(null);
     groupDrag.current = null;
     setPan({ x: 0, y: 0 });
     setMovement(null);
     dragging.current = null;
+    dragPositions.current = [];
     turningToken.current = null;
     copiedToken.current = null;
   }, [room?.activeSceneId]);
@@ -693,7 +846,10 @@ function App() {
     const rollTimers = new Set<number>();
     socket.on("connect", join);
     socket.on("member:removed", memberRemoved);
-    socket.on("disconnect", () => setConnected(false));
+    socket.on("disconnect", () => {
+      setConnected(false);
+      updateTokenPreviews(new Map());
+    });
     socket.on(
       "dice:animation",
       (animation: {
@@ -702,7 +858,10 @@ function App() {
         text: string;
         roll: DiceRoll;
         color: number;
+        numberColor?: PlayerColor;
+        skin?: DiceSkin;
       }) => {
+        if (embedded) return;
         setDiceAnimations((current) => [...current, { ...animation, revealed: false }].slice(-8));
         if (localStorage.getItem("meja-dice-animation") !== "off") {
           setPendingRollIds((current) => [...current, animation.id]);
@@ -740,24 +899,8 @@ function App() {
       setMineBursts((current) => [...current, ...added].slice(-24));
       window.setTimeout(() => setMineBursts((current) => current.filter((b) => !added.includes(b))), 1800);
     });
-    socket.on("token:moved", ({ id, x, y }: { id: string; x: number; y: number }) =>
-      setRoom((current) =>
-        current
-          ? {
-              ...current,
-              tokens: current.tokens.map((token) =>
-                token.id === id ? { ...token, x, y } : token,
-              ),
-              scenes: current.scenes?.map((scene) => ({
-                ...scene,
-                tokens: scene.tokens.map((token) =>
-                  token.id === id ? { ...token, x, y } : token,
-                ),
-              })),
-            }
-          : current,
-      ),
-    );
+    socket.on("token:moved", (move: TokenMove) => setRoom(current => withTokenPositions(current, [move])));
+    socket.on("token:movedMany", (moves: TokenMove[]) => setRoom(current => withTokenPositions(current, moves)));
     return () => {
       rollTimers.forEach(window.clearTimeout);
       setPendingRollIds([]);
@@ -855,6 +998,10 @@ function App() {
     if (!board || !displayMap) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      if (surfaceMode) {
+        window.parent.postMessage({ type: 'tabletop:canvas-input', phase: 'wheel', x: event.clientX, y: event.clientY, deltaY: event.deltaY }, location.origin);
+        return;
+      }
       changeZoom(
         zoomRef.current * (event.deltaY < 0 ? 1.1 : 1 / 1.1),
         event.clientX,
@@ -1029,6 +1176,13 @@ function App() {
       });
       if (!response.ok)
         throw new Error((await response.json()).error || "Upload gagal.");
+      if (kind === "token" && extra?.place !== false && !extra?.replaceToken) {
+        const result = await response.json();
+        if (typeof result.id === "string") {
+          setGroup([]);
+          setSelected(result.id);
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload gagal.");
     } finally {
@@ -1142,124 +1296,113 @@ function App() {
     };
   }
   // Posisi baru setiap anggota grup, dengan pergeseran yang sama seperti token yang diseret.
-  function groupTargets(event: React.PointerEvent) {
-    const drag = groupDrag.current!;
+  function groupTargets(event: React.PointerEvent, drag = groupDrag.current!) {
     const lead = tokenPosition(event, drag.prop);
     const dx = lead.x - drag.lead.x, dy = lead.y - drag.lead.y;
     const clamp = (v: number, prop: boolean) => Math.round(Math.max(prop ? PROP_MIN : 0, Math.min(prop ? PROP_MAX : 100, v)) * 100) / 100;
-    const moves = drag.members.map((m) => ({ id: m.id, x: clamp(m.x + dx, m.prop), y: clamp(m.y + dy, m.prop) }));
+    const moves = drag.together ? translatePartyGroup(drag.members, dx, dy) :
+      drag.members.map(m => ({ id: m.id, x: clamp(m.x + dx, m.prop), y: clamp(m.y + dy, m.prop) }));
     const blocked = !isDM && !!activeScene && moves.some((m) => {
       const t = room?.tokens.find((item) => item.id === m.id);
       return !!t && (blocksMovement(t, m, activeScene.marks) || !walkAllowed(activeScene, t, m));
     });
     return { lead, moves, blocked };
   }
-  function applyLocalMoves(moves: { id: string; x: number; y: number }[]) {
-    const at = new Map(moves.map((m) => [m.id, m]));
-    const place = (t: Token) => { const m = at.get(t.id); return m ? { ...t, x: m.x, y: m.y } : t; };
-    setRoom((current) => current ? { ...current, tokens: current.tokens.map(place), scenes: current.scenes?.map((scene) => ({ ...scene, tokens: scene.tokens.map(place) })) } : current);
+  function updateTokenPreviews(next: Map<string, TokenPreview>) {
+    pendingTokenMoves.current = next;
+    setTokenPreviews(next);
   }
-  function moveToken(event: React.PointerEvent) {
-    if (!dragging.current || !mapRef.current) return;
-    if (groupDrag.current) {
-      const { lead, moves, blocked } = groupTargets(event);
-      if (blocked) return;
-      groupPositions.current = moves;
-      const now = performance.now();
-      if (!commitOnDrop() && now - lastTokenMove.current >= 50) {
-        lastTokenMove.current = now;
-        socketRef.current?.emit("token:moveMany", { moves, final: false });
-      }
-      const start = groupDrag.current.lead;
-      setMovement((current) => ({ id: dragging.current!, a: current?.a || start, b: lead }));
-      applyLocalMoves(moves);
+  function previewTokenMoves(moves: readonly TokenMove[], sceneId: string, request: number) {
+    const next = new Map(pendingTokenMoves.current);
+    for (const move of moves) next.set(move.id, { ...move, sceneId, request });
+    updateTokenPreviews(next);
+  }
+  function clearTokenPreviews(moves: readonly TokenMove[], request: number) {
+    const next = new Map(pendingTokenMoves.current);
+    for (const move of moves) if (next.get(move.id)?.request === request) next.delete(move.id);
+    if (next.size !== pendingTokenMoves.current.size) updateTokenPreviews(next);
+  }
+  function sendTokenMoves(moves: TokenMove[], sceneId: string, final: boolean, together = false) {
+    const socket = socketRef.current;
+    const preview = attachmentMoves(room?.tokens ?? [], moves);
+    if (!socket?.connected || !moves.length || !preview) {
+      if (final) clearTokenPreviews([...pendingTokenMoves.current.values()], 0);
       return;
     }
-    const original = room?.tokens.find((t) => t.id === dragging.current);
-    const { x, y } = tokenPosition(event, freeOf(original));
-    if (!isDM && original && activeScene && (blocksMovement(original, { x, y }, activeScene.marks) || !walkAllowed(activeScene, original, { x, y }))) return;
+    const event = moves.length === 1 ? "token:move" : "token:moveMany";
+    const payload = { ...(moves.length === 1 ? moves[0] : { moves, partyGroup: together }), sceneId, final };
+    if (!final) {
+      socket.emit(event, payload);
+      return;
+    }
+    const request = ++moveRequestId.current;
+    previewTokenMoves(preview.moves, sceneId, request);
+    socket.timeout(4000).emit(event, payload, (error: Error | null, positions?: TokenMove[]) => {
+      if (!error && positions?.length && socketRef.current === socket)
+        setRoom(current => current?.activeSceneId === sceneId ? withTokenPositions(current, positions) : current);
+      clearTokenPreviews(preview.moves, request);
+    });
+  }
+  function moveToken(event: React.PointerEvent) {
+    const id = dragging.current;
+    if (!id || !mapRef.current || !activeScene) return;
+    const start = tokenDragStart.current;
+    if (!dragPositions.current.length && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 3) return;
+    const original = room?.tokens.find(token => token.id === id);
+    if (!original) return;
+    const lead = tokenPosition(event, freeOf(original));
+    const group = groupDrag.current ? groupTargets(event) : null;
+    if (group?.blocked || (!group && !isDM && (blocksMovement(original, lead, activeScene.marks) || !walkAllowed(activeScene, original, lead)))) return;
+    const moves = group?.moves ?? [{ id, ...lead }];
+    const preview = attachmentMoves(room?.tokens ?? [], moves);
+    if (!preview || (!isDM && preview.moves.some(move => {
+      const passenger = preview.carried.has(move.id) && room?.tokens.find(token => token.id === move.id);
+      return passenger && blocksMovement(passenger, move, activeScene.marks);
+    })) || preview.moves.every(move => {
+      const current = pendingTokenMoves.current.get(move.id) ?? room?.tokens.find(token => token.id === move.id);
+      return current?.x === move.x && current.y === move.y;
+    })) return;
+    dragPositions.current = moves;
     const now = performance.now();
     if (!commitOnDrop() && now - lastTokenMove.current >= 50) {
       lastTokenMove.current = now;
-      socketRef.current?.emit("token:move", { id: dragging.current, x, y, final: false });
+      sendTokenMoves(moves, activeScene.id, false, groupDrag.current?.together);
     }
-    if (original)
-      setMovement((current) => ({
-        id: dragging.current!,
-        a: current?.a || { x: original.x, y: original.y },
-        b: { x, y },
-      }));
-    setRoom((current) =>
-      current
-        ? {
-            ...current,
-            tokens: current.tokens.map((t) =>
-              t.id === dragging.current ? { ...t, x, y } : t,
-            ),
-            scenes: current.scenes?.map((scene) => ({
-              ...scene,
-              tokens: scene.tokens.map((t) =>
-                t.id === dragging.current ? { ...t, x, y } : t,
-              ),
-            })),
-          }
-        : current,
-    );
+    setMovement(current => ({ id, a: current?.a ?? groupDrag.current?.lead ?? { x: original.x, y: original.y }, b: lead }));
+    previewTokenMoves(preview.moves, activeScene.id, 0);
   }
   function finishDrag(event: React.PointerEvent) {
-    setMovement(null);
-    if (!dragging.current || !mapRef.current) return;
-    // Lantai Jebakan: seretan yang batal tidak pernah dikirim, jadi kembalikan token ke titik awal di layar.
-    if (event.type === "pointercancel" && !groupDrag.current && commitOnDrop() && movement?.id === dragging.current)
-      applyLocalMoves([{ id: dragging.current, x: movement.a.x, y: movement.a.y }]);
-    if (event.type === "pointercancel") {
-      if (groupDrag.current) {
-        const back = groupDrag.current.members.map(({ id, x, y }) => ({ id, x, y }));
-        applyLocalMoves(back);
-        socketRef.current?.emit("token:moveMany", { moves: back, final: true });
-      }
-      dragging.current = null;
-      tokenDragStart.current = null;
-      groupDrag.current = null;
-      groupPositions.current = null;
-      return;
-    }
-    if (
-      tokenDragStart.current &&
-      Math.hypot(
-        event.clientX - tokenDragStart.current.x,
-        event.clientY - tokenDragStart.current.y,
-      ) < 3
-    ) {
-      // Klik biasa (tanpa seret) pada anggota grup: pilih token itu saja.
-      if (groupDrag.current) { setGroup([]); setSelected(dragging.current); }
-      dragging.current = null;
-      tokenDragStart.current = null;
-      groupDrag.current = null;
-      groupPositions.current = null;
-      return;
-    }
-    if (groupDrag.current) {
-      const { moves, blocked } = groupTargets(event);
-      const final = blocked ? groupPositions.current || groupDrag.current.members.map(({ id, x, y }) => ({ id, x, y })) : moves;
-      applyLocalMoves(final);
-      socketRef.current?.emit("token:moveMany", { moves: final, final: true });
-      dragging.current = null;
-      tokenDragStart.current = null;
-      groupDrag.current = null;
-      groupPositions.current = null;
-      return;
-    }
-    const token = room?.tokens.find((item) => item.id === dragging.current);
-    const destination = tokenPosition(event, freeOf(token));
-    const blockedMove = !isDM && token && activeScene && (blocksMovement(token, destination, activeScene.marks) || !walkAllowed(activeScene, token, destination));
-    socketRef.current?.emit("token:move", {
-      id: dragging.current,
-      ...(blockedMove ? { x: token.x, y: token.y } : destination),
-      final: true,
-    });
+    const id = dragging.current;
+    const group = groupDrag.current;
+    const last = dragPositions.current;
+    const preview = [...pendingTokenMoves.current.values()];
+    const start = tokenDragStart.current;
     dragging.current = null;
     tokenDragStart.current = null;
+    groupDrag.current = null;
+    dragPositions.current = [];
+    setMovement(null);
+    if (!id || !mapRef.current || !activeScene) { clearTokenPreviews(preview, 0); return; }
+    if (event.type === "pointercancel") {
+      if (commitOnDrop()) clearTokenPreviews(preview, 0);
+      else sendTokenMoves(group ? group.members.map(({ id, x, y }) => ({ id, x, y })) : last, activeScene.id, true, group?.together);
+      return;
+    }
+    if (!last.length && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 3) {
+      // Klik biasa (tanpa seret) pada anggota grup: pilih token itu saja.
+      if (group) { setGroup([]); setSelected(id); }
+      return;
+    }
+    if (group) {
+      const { moves, blocked } = groupTargets(event, group);
+      sendTokenMoves(blocked ? (last.length ? last : group.members) : moves, activeScene.id, true, group.together);
+      return;
+    }
+    const token = room?.tokens.find((item) => item.id === id);
+    if (!token) { clearTokenPreviews(preview, 0); return; }
+    const destination = tokenPosition(event, freeOf(token));
+    const blockedMove = !isDM && (blocksMovement(token, destination, activeScene.marks) || !walkAllowed(activeScene, token, destination));
+    sendTokenMoves([{ id, ...(blockedMove ? { x: token.x, y: token.y } : destination) }], activeScene.id, true);
   }
 
   // Putar token: tampilan lokal langsung berubah (termasuk arah cahaya lancip), server dikirimi tiap ~80 ms.
@@ -1335,9 +1478,12 @@ function App() {
   }
 
   function changeZoom(next: number, clientX?: number, clientY?: number) {
+    if (!Number.isFinite(next)) return;
     const clamped = Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, Math.round(next * 100) / 100));
     const previous = zoomRef.current;
     if (clamped === previous) return;
+    const previousPan = panRef.current;
+    zoomRef.current = clamped;
     if (clientX !== undefined && clientY !== undefined && boardRef.current) {
       const rect = boardRef.current.getBoundingClientRect();
       const x = clientX - rect.left - rect.width / 2;
@@ -1347,7 +1493,11 @@ function App() {
         y: y - ((y - current.y) * clamped) / previous,
       }));
     }
-    zoomRef.current = clamped;
+    else setPan(current => current);
+    if (panning.current) {
+      panning.current.startX += panRef.current.x - previousPan.x;
+      panning.current.startY += panRef.current.y - previousPan.y;
+    }
     setZoom(clamped);
   }
   function startPan(event: React.PointerEvent<HTMLDivElement>) {
@@ -1357,25 +1507,58 @@ function App() {
       pointerId: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      startX: pan.x,
-      startY: pan.y,
+      startX: panRef.current.x,
+      startY: panRef.current.y,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
+    sendSurfacePan('pan-start', event);
   }
   function panMove(event: React.PointerEvent) {
     if (panning.current?.pointerId !== event.pointerId) return;
-    setPan({
+    if (surfaceMode) { sendSurfacePan('pan-move', event); return; }
+    const proposed = {
       x: panning.current.startX + event.clientX - panning.current.x,
       y: panning.current.startY + event.clientY - panning.current.y,
-    });
+    };
+    setPan(proposed);
+    panning.current.startX += panRef.current.x - proposed.x;
+    panning.current.startY += panRef.current.y - proposed.y;
   }
   function stopPan(event: React.PointerEvent) {
-    if (panning.current?.pointerId === event.pointerId) panning.current = null;
+    if (panning.current?.pointerId === event.pointerId) {
+      if (surfaceMode) sendSurfacePan('pan-end', event);
+      panning.current = null;
+    }
+  }
+  function sendSurfacePan(phase: 'pan-start' | 'pan-move' | 'pan-end', event: Pick<React.PointerEvent, 'pointerId' | 'clientX' | 'clientY' | 'type'>) {
+    if (!surfaceMode) return;
+    if (phase === 'pan-start') { surfacePanDistance.current = 0; surfacePanOrigin.current = { x: event.clientX, y: event.clientY }; }
+    else if (phase === 'pan-move') surfacePanDistance.current = Math.max(surfacePanDistance.current, Math.hypot(event.clientX - surfacePanOrigin.current.x, event.clientY - surfacePanOrigin.current.y));
+    // The input viewport is fixed and unscaled. The parent batches camera painting.
+    if (event.type !== 'pointercancel') surfacePanLast.current = { x: event.clientX, y: event.clientY };
+    const input: CanvasInput = { phase, pointerId: event.pointerId, ...surfacePanLast.current };
+    window.parent.postMessage({ type: 'tabletop:canvas-input', ...input }, location.origin);
+  }
+  function sharedCanvasInput(input: CanvasInput) {
+    if (input.phase === 'wheel') {
+      changeZoom(zoomRef.current * (input.deltaY! < 0 ? 1.1 : 1 / 1.1), input.x, input.y);
+    } else if (input.phase === 'pan-start') {
+      panning.current = { pointerId: input.pointerId!, x: input.x, y: input.y, startX: panRef.current.x, startY: panRef.current.y };
+    } else if (input.phase === 'focus' && boardRef.current) {
+      const rect = boardRef.current.getBoundingClientRect();
+      setPan(current => ({ x: current.x + rect.left + rect.width / 2 - input.x, y: current.y + rect.top + rect.height / 2 - input.y }));
+    } else if (panning.current && panning.current.pointerId === input.pointerId) {
+      const proposed = { x: panning.current.startX + input.x - panning.current.x, y: panning.current.startY + input.y - panning.current.y };
+      setPan(proposed);
+      panning.current.startX += panRef.current.x - proposed.x;
+      panning.current.startY += panRef.current.y - proposed.y;
+      if (input.phase === 'pan-end') panning.current = null;
+    }
   }
 
   function openMinigameArea(event: React.PointerEvent<HTMLDivElement>) {
     const start = panning.current;
-    if (!start || start.pointerId !== event.pointerId || mapTool !== "select" || areaDrawing
+    if (!start || start.pointerId !== event.pointerId || mapTool !== "select" || areaDrawing || (surfaceMode && surfacePanDistance.current > 5)
       || event.ctrlKey || event.metaKey || event.shiftKey || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const point = { x: (event.clientX - bounds.left) * 100 / bounds.width, y: (event.clientY - bounds.top) * 100 / bounds.height };
@@ -1396,30 +1579,35 @@ function App() {
 
   const mapRatio = mapSize.width / mapSize.height;
   const mapScale = activeScene?.mapScale ?? 1;
-  const canvasWidth = Math.min(
-    (viewportSize.width || 1200) * 0.92,
-    (viewportSize.height || 800) * 0.92 * mapRatio,
-  ) * mapScale;
-  const canvasHeight = canvasWidth / mapRatio;
+  const worldLayout = adjacentMapLayout(viewportSize, mapRatio, pairedScene?.aspect ?? 0, mapScale);
+  const canvasWidth = surfaceMode ? surfaceSize?.width ?? worldLayout.primaryWidth : worldLayout.primaryWidth;
+  const canvasHeight = surfaceMode ? surfaceSize?.height ?? worldLayout.height : worldLayout.height;
+  cameraBounds.current = { viewport: { width: viewportSize.width || 1200, height: viewportSize.height || 800 }, world: { width: worldLayout.width, height: worldLayout.height, primaryWidth: worldLayout.primaryWidth, secondaryLeft: worldLayout.secondaryLeft } };
+  useEffect(() => { if (!surfaceMode) setPan(current => current); }, [viewportSize.width, viewportSize.height, worldLayout.width, worldLayout.height]);
   // Badge token (HP, AC, panah giliran): ukuran tetap di layar saat token besar, tapi tidak boleh lebih besar
   // dari ~1/3 lebar token di layar, supaya tidak menutupi token kecil saat zoom out atau di peta yang luas.
-  const badgeScaleFor = (size = 1) => Math.min(1 / zoom, ((canvasWidth * size) / columns) * 0.34 / 18);
+  const badgeScaleFor = (size = 1) => Math.min(1 / renderZoom, ((canvasWidth * size) / columns) * 0.34 / 18);
   // Label nama boleh sedikit lebih lebar dari token, tapi tidak boleh tetap besar saat token mengecil (nama saling tumpuk).
-  const labelScaleFor = (size = 1) => Math.min(1 / zoom, ((canvasWidth * size) / columns) / 34);
+  const labelScaleFor = (size = 1) => Math.min(1 / renderZoom, ((canvasWidth * size) / columns) / 34);
   // Tombol panah: geser token terpilih (atau seluruh grup) satu kotak grid.
   arrowMoveRef.current = (dx: number, dy: number) => {
-    if (!room || !activeScene || mapTool !== "select" || dragging.current) return false;
+    if (!connected || !room || !activeScene || mapTool !== "select" || dragging.current) return false;
     const ids = group.length > 1 ? group : selected ? [selected] : [];
-    const movers = room.tokens.filter((t) => ids.includes(t.id) && (isDM || ((t.ownerId === identity?.playerId || t.movable) && !t.minigame)));
+    const movers = room.tokens
+      .filter(t => ids.includes(t.id) && (partyGroup ? canGroupToken(t) && !t.prop : isDM || (canMovePartyToken(t) && !t.minigame)))
+      .map(t => {
+        const preview = pendingTokenMoves.current.get(t.id);
+        return preview?.sceneId === activeScene.id ? { ...t, x: preview.x, y: preview.y } : t;
+      });
     if (!movers.length) return false;
     const stepX = 100 / columns, stepY = (canvasWidth / columns / canvasHeight) * 100;
     const clamp = (v: number, prop: boolean) => Math.round(Math.max(prop ? PROP_MIN : 0, Math.min(prop ? PROP_MAX : 100, v)) * 10000) / 10000;
-    const moves = movers.map((t) => ({ id: t.id, x: clamp(t.x + dx * stepX, offTableAllowed(t)), y: clamp(t.y + dy * stepY, offTableAllowed(t)) }));
+    const moves = partyGroup ? translatePartyGroup(movers, dx * stepX, dy * stepY) :
+      movers.map(t => ({ id: t.id, x: clamp(t.x + dx * stepX, offTableAllowed(t)), y: clamp(t.y + dy * stepY, offTableAllowed(t)) }));
     // Pemain tidak bisa menembus dinding atau pintu tertutup; seluruh grup ikut berhenti.
     if (!isDM && moves.some((m) => { const t = movers.find((item) => item.id === m.id)!; return blocksMovement(t, m, activeScene.marks) || !walkAllowed(activeScene, t, m); })) return true;
-    applyLocalMoves(moves);
-    if (moves.length === 1) socketRef.current?.emit("token:move", { ...moves[0], final: true });
-    else socketRef.current?.emit("token:moveMany", { moves, final: true });
+    if (moves.some((move, i) => move.x !== movers[i].x || move.y !== movers[i].y))
+      sendTokenMoves(moves, activeScene.id, true, partyGroup);
     return true;
   };
 
@@ -1433,7 +1621,6 @@ function App() {
           <div className="game-start-heading">
             <div className="game-start-kicker">ONE SHOT</div>
             <h1>THE AGE<br /><em>OF HEROES</em></h1>
-            <p>ENTER THE ADVENTURE</p>
           </div>
           <form className="game-start-entry" onSubmit={event => { event.preventDefault(); if (!busy) void enter(); }}>
             <label className="lobby-name-label">
@@ -1449,9 +1636,9 @@ function App() {
             <button type="submit" className="submit-button game-start-button" disabled={busy}>
               {busy ? "STARTING…" : "START GAME"} <ArrowRight size={18} />
             </button>
-            <button type="button" className="game-start-reset" disabled={busy} onClick={() => void resetSession()}>
+            {/* <button type="button" className="game-start-reset" disabled={busy} onClick={() => void resetSession()}>
               RESET SESSION / CLAIM DM AGAIN
-            </button>
+            </button> */}
           </form>
           {error && <div className="form-error">{error}</div>}
         </section>
@@ -1459,7 +1646,7 @@ function App() {
     );
 
   return (
-    <div className={`app-shell${embedded ? " embedded" : ""}`}>
+    <div className={`app-shell${embedded ? " embedded" : ""}${surfaceMode ? " canvas-surface" : ""}`}>
       <div className="session-toolbar" role="region" aria-label="Kontrol sesi">
       <span className="campaign-save-status" role="status">
         {!connected
@@ -1469,7 +1656,7 @@ function App() {
             : ""}
       </span>
       {isDM && !embedded && (
-        <button type="button" className="split-launch" aria-pressed={!!dualScene} title="Tampilkan scene kedua sebagai meja bawah" onClick={() => {
+        <button type="button" className="split-launch" aria-pressed={!!dualScene} disabled={!!pairedScene} title={pairedScene ? "Matikan Dua map untuk memakai Dua meja" : "Tampilkan scene kedua sebagai meja bawah"} onClick={() => {
           if (dualScene) { setDualScene(null); return; }
           // Meja bawah: scene tempat pemain dipisahkan (split party), lalu scene utama pemain, lalu scene lain pertama.
           const top = room?.activeSceneId;
@@ -1480,6 +1667,15 @@ function App() {
           <Rows2 size={17} aria-hidden="true" /> {dualScene ? "Satu meja" : "Dua meja"}
         </button>
       )}
+      {isDM && !embedded && <button type="button" className="split-launch paired-launch" aria-pressed={!!pairedScene}
+        disabled={!connected || pairingScene || !!dualScene} title={dualScene ? 'Tutup meja bawah untuk memakai Dua map' : 'Dua scene berdampingan untuk DM dan pemain di scene ini'}
+        onClick={() => {
+          if (pairedScene) { pairScene(null); return; }
+          const choices = room?.scenes?.filter(scene => scene.id !== activeScene?.id) ?? [];
+          const next = choices.find(scene => scene.map) ?? choices[0];
+          if (!next) { setError('Buat scene kedua lewat menu Scene terlebih dahulu.'); window.dispatchEvent(new Event('tabletop:pages-menu')); return; }
+          pairScene(next.id);
+        }}><Columns2 size={17} aria-hidden="true" />Dua map</button>}
       {isDM && (
         <button
           className="dm-launch"
@@ -1535,6 +1731,7 @@ function App() {
             initialOpen
             requestedCharacter={requestedCharacter}
             characters={room?.characters || []}
+            allyBuffs={room?.allyBuffs}
             socket={socketRef.current}
             connected={connected}
             tokens={room?.tokens || []}
@@ -1582,6 +1779,8 @@ function App() {
                 <DiceScene
                   roll={animation.roll}
                   color={animation.color}
+                  numberColor={animation.numberColor}
+                  skin={animation.skin}
                   onComplete={() => setDiceAnimations((current) => current.map((item) => item.id === animation.id ? { ...item, revealed: true, revealedAt: item.revealedAt ?? Date.now() } : item))}
                 />
               </div>
@@ -1619,7 +1818,7 @@ function App() {
           </button>
           <div className="rail-caption">ALAT</div>
           <div id="player-tools-slot" />
-          {isDM && (
+          {isDM && !pairedScene && (
             <button
               className={`rail-toggle${gridVisible ? " active" : ""}`}
               aria-pressed={gridVisible}
@@ -1732,13 +1931,17 @@ function App() {
               <button type="button" onClick={() => setAreaDrawing(null)}>Batal</button>
             </div>}
             {displayMap ? (
+              <div ref={worldRef} className={`map-world${pairedScene ? ' with-adjacent' : ''}`} onPointerDown={startPan} onPointerMove={panMove} onPointerUp={stopPan} onPointerCancel={stopPan}
+                style={{ width: surfaceMode ? canvasWidth : worldLayout.width, height: canvasHeight,
+                transform: cameraTransform(panRef.current, zoomRef.current),
+              }}>
               <div
                 className="map-canvas"
                 ref={mapRef}
                 style={{
                   width: canvasWidth,
                   height: canvasHeight,
-                  transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${zoom})`,
+                  left: 0, top: 0, transform: 'none',
                   backgroundImage: `url("${displayMap}")`,
                 }}
                 onPointerDown={(e) => {
@@ -1756,10 +1959,11 @@ function App() {
                     pointerId: e.pointerId,
                     x: e.clientX,
                     y: e.clientY,
-                    startX: pan.x,
-                    startY: pan.y,
+                    startX: panRef.current.x,
+                    startY: panRef.current.y,
                   };
                   e.currentTarget.setPointerCapture(e.pointerId);
+                  sendSurfacePan('pan-start', e);
                 }}
                 onPointerMove={(e) => {
                   if (box?.pointerId === e.pointerId) {
@@ -1773,7 +1977,7 @@ function App() {
                     return stopPan(e);
                   }
                   const [l, rr] = [Math.min(box.x0, box.x1), Math.max(box.x0, box.x1)], [t, b] = [Math.min(box.y0, box.y1), Math.max(box.y0, box.y1)];
-                  const hit = (room?.tokens || []).filter((tk) => !tk.minigame && (isDM || tk.ownerId === identity.playerId) && tk.x >= l && tk.x <= rr && tk.y >= t && tk.y <= b).map((tk) => tk.id);
+                  const hit = (room?.tokens || []).filter((tk) => !tk.minigame && canGroupToken(tk) && tk.x >= l && tk.x <= rr && tk.y >= t && tk.y <= b).map((tk) => tk.id);
                   const base = box.add ? (group.length ? group : selected ? [selected] : []) : [];
                   const next = [...new Set([...base, ...hit])];
                   setBox(null);
@@ -1817,13 +2021,8 @@ function App() {
                 {(room?.tokens || []).filter(token => !token.minigameArea).sort((a, b) => Number(!!b.prop) - Number(!!a.prop)).map((token) => (
                   <button
                     key={token.id}
-                    className={`map-token${token.prop ? " map-prop" : ""} ${selected === token.id || group.includes(token.id) ? "selected" : ""} ${dragging.current === token.id ? "dragging" : ""} ${activeScene?.combat.active && activeScene.combat.ids[activeScene.combat.turn] === token.id ? "combat-active" : ""}`}
-                    style={{
-                      left: `${token.x}%`,
-                      top: `${token.y}%`,
-                      width: `${((token.size ?? 1) * 100) / columns}%`,
-                      ...(token.prop ? { aspectRatio: String(token.aspect ?? 1), height: "auto", ...(token.rotation ? { transform: `translate(-50%, -50%) rotate(${token.rotation}deg)` } : {}) } : {}),
-                    }}
+                    className={`map-token${token.prop ? " map-prop" : ""} ${selected === token.id || group.includes(token.id) ? "selected" : ""} ${dragging.current === token.id || (dragging.current && token.attachedTo === dragging.current) || groupDrag.current?.members.some(member => member.id === token.id || member.id === token.attachedTo) ? "dragging" : ""} ${activeScene?.combat.active && activeScene.combat.ids[activeScene.combat.turn] === token.id ? "combat-active" : ""}`}
+                    style={tokenLayoutStyle(token, canvasWidth, canvasHeight, columns)}
                     onClick={(e) => {
                       if (mapTool !== "select" || e.ctrlKey || e.metaKey) return;
                       if (!(group.length > 1 && group.includes(token.id))) setSelected(token.id);
@@ -1837,18 +2036,18 @@ function App() {
                           pointerId: e.pointerId,
                           x: e.clientX,
                           y: e.clientY,
-                          startX: pan.x,
-                          startY: pan.y,
+                          startX: panRef.current.x,
+                          startY: panRef.current.y,
                         };
                         e.currentTarget.setPointerCapture(e.pointerId);
+                        sendSurfacePan('pan-start', e);
                         return;
                       }
                       e.stopPropagation();
-                      const mine = isDM || token.ownerId === identity.playerId;
                       if (e.ctrlKey || e.metaKey) {
                         // Ctrl+klik: tambah/lepas token dari grup.
-                        if (!mine || e.button !== 0) return;
-                        const base = group.length ? group : selected && selected !== token.id && room?.tokens.some((t) => t.id === selected && (isDM || t.ownerId === identity.playerId)) ? [selected] : [];
+                        if (!canGroupToken(token) || e.button !== 0) return;
+                        const base = group.length ? group : selected && selected !== token.id && room?.tokens.some(t => t.id === selected && canGroupToken(t)) ? [selected] : [];
                         const next = base.includes(token.id) ? base.filter((id) => id !== token.id) : [...base, token.id];
                         setGroup(next.length > 1 ? next : []);
                         setSelected(next.length ? (next.includes(token.id) ? token.id : next[next.length - 1]) : null);
@@ -1857,15 +2056,18 @@ function App() {
                       const inGroup = group.length > 1 && group.includes(token.id);
                       if (!inGroup) setGroup([]);
                       setSelected(token.id);
-                      // Token bersama: pemain mana pun boleh menyeretnya.
-                      const movable = mine || (!!token.movable && !token.minigame);
-                      if (movable && (!token.minigame || e.shiftKey || inGroup)) {
+                      const movable = canMovePartyToken(token);
+                      if (movable && !room?.tokens.some(other => other.id === token.attachedTo) && (!token.minigame || e.shiftKey || inGroup)) {
                         dragging.current = token.id;
+                        dragPositions.current = [];
+                        lastTokenMove.current = -Infinity;
                         tokenDragStart.current = { x: e.clientX, y: e.clientY };
                         groupDrag.current = inGroup ? {
                           lead: { x: token.x, y: token.y },
                           prop: freeOf(token),
-                          members: (room?.tokens || []).filter((t) => group.includes(t.id) && (isDM || t.ownerId === identity.playerId)).map((t) => ({ id: t.id, x: t.x, y: t.y, prop: offTableAllowed(t) })),
+                          together: !!partyGroup,
+                          members: (room?.tokens || []).filter(t => group.includes(t.id) &&
+                            (partyGroup ? canGroupToken(t) && !t.prop : canMovePartyToken(t))).map(t => ({ id: t.id, x: t.x, y: t.y, prop: offTableAllowed(t) })),
                         } : null;
                         e.currentTarget.setPointerCapture(e.pointerId);
                       }
@@ -1893,7 +2095,7 @@ function App() {
                         className="token-rotate-handle"
                         aria-hidden="true"
                         title="Seret untuk memutar (Shift: bebas) · Q/E memutar 15° · R mencerminkan"
-                        style={{ bottom: `calc(100% + ${6 / zoom}px)`, transform: `translateX(-50%) scale(${1 / zoom})` }}
+                        style={{ bottom: `calc(100% + ${6 / renderZoom}px)`, transform: `translateX(-50%) scale(${1 / renderZoom})` }}
                         onClick={(e) => e.stopPropagation()}
                         onPointerDown={(e) => startTokenRotation(e, token)}
                         onPointerMove={(e) => updateTokenRotation(e, false)}
@@ -1909,7 +2111,7 @@ function App() {
                     {activeScene?.combat.active && activeScene.combat.ids[activeScene.combat.turn] === token.id && <i className="token-turn-marker" aria-hidden="true" style={{ transform: `translateX(-50%) scale(${badgeScaleFor(token.size)})` }}><svg viewBox="0 0 24 16"><path d="M2 2 L12 14 L22 2 Z" /></svg></i>}
                     {isDM && token.ac !== undefined && <b className="token-ac" title={`AC ${token.ac}`} style={{ transform: `scale(${badgeScaleFor(token.size)})` }}>{token.ac}</b>}
                     {token.dead && <svg className="token-dead-mark" viewBox="0 0 100 100" role="img" aria-label={`${token.name}: Dead`}><path d="M 18 18 L 82 82 M 82 18 L 18 82" /></svg>}
-                    {!!token.conditions?.length && <div className="token-conditions" aria-label={`Kondisi ${token.name}: ${token.conditions.join(', ')}`}>{token.conditions.map((condition) => <b key={condition} title={conditionDescriptions[condition] || condition}>{condition[0]}</b>) }</div>}
+                    {!!token.conditions?.length && <div className="token-conditions" style={{ transform: `scale(${badgeScaleFor(token.size)})` }} aria-label={`Conditions ${token.name}: ${token.conditions.join(", ")}`}>{token.conditions.map(condition => <TokenConditionBadge key={condition} condition={condition} />)}</div>}
                     {!token.prop && (token.name || token.hidden) && <span style={{ transform: `translateX(-50%) scale(${labelScaleFor(token.size)})` }}>
                       {token.name}
                       {token.hidden ? (token.name ? " · DM saja" : "DM saja") : ""}
@@ -1924,10 +2126,11 @@ function App() {
                   const speed = speedFt === undefined ? undefined : activeScene.grid.unit === "m" ? speedFt * 0.3048 : speedFt;
                   const overSpeed = speed !== undefined && moved > speed;
                   return <svg className="token-movement" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
-                    <line x1={(movement.a.x / 100) * canvasWidth} y1={(movement.a.y / 100) * canvasHeight} x2={(movement.b.x / 100) * canvasWidth} y2={(movement.b.y / 100) * canvasHeight} className={overSpeed ? "over-speed" : ""} style={{ strokeWidth: 3 / zoom }} />
-                    <text x={(movement.b.x / 100) * canvasWidth} y={(movement.b.y / 100) * canvasHeight - 12 / zoom} className={overSpeed ? "over-speed" : ""} style={{ fontSize: 15 / zoom, strokeWidth: 4 / zoom }}>{moved.toFixed(1)} {activeScene.grid.unit}{overSpeed ? ` / maks. ${speed?.toFixed(1)} ${activeScene.grid.unit}` : ""}</text>
+                    <line x1={(movement.a.x / 100) * canvasWidth} y1={(movement.a.y / 100) * canvasHeight} x2={(movement.b.x / 100) * canvasWidth} y2={(movement.b.y / 100) * canvasHeight} className={overSpeed ? "over-speed" : ""} style={{ strokeWidth: 3 / renderZoom }} />
+                    <text x={(movement.b.x / 100) * canvasWidth} y={(movement.b.y / 100) * canvasHeight - 12 / renderZoom} className={overSpeed ? "over-speed" : ""} style={{ fontSize: 15 / renderZoom, strokeWidth: 4 / renderZoom }}>{moved.toFixed(1)} {activeScene.grid.unit}{overSpeed ? ` / maks. ${speed?.toFixed(1)} ${activeScene.grid.unit}` : ""}</text>
                   </svg>;
                 })()}
+              </div>
               </div>
             ) : (
               <div className="empty-board">
@@ -1952,6 +2155,8 @@ function App() {
                 )}
               </div>
             )}
+            {pairedScene && <AdjacentMap ref={adjacentMapRef} roomId={roomId} scene={pairedScene} left={worldLayout.secondaryLeft} width={worldLayout.secondaryWidth}
+              height={canvasHeight} worldWidth={worldLayout.width} viewport={viewportSize} pan={panRef.current} zoom={zoomRef.current} onInput={sharedCanvasInput} />}
             {sceneCurtain && (
               <div
                 key={sceneCurtain.id}
@@ -1982,6 +2187,8 @@ function App() {
                 scene={activeScene}
                 publishedSceneId={room?.publishedSceneId}
                 memberOrder={(room?.members || []).map((m) => m.id)}
+                chosenPointerColor={myColors?.pointerColor}
+                onPointerColorChange={color => changePlayerColor("pointerColor", color)}
                 players={(room?.members || []).filter((m) => !m.dm && m.id !== identity.playerId).map((m) => ({ id: m.id, name: m.name, online: m.online }))}
                 playerScenes={room?.playerScenes}
                 scenes={room?.scenes || []}
@@ -1991,15 +2198,21 @@ function App() {
                 onPreviewToken={setPreviewTokenId}
                 playerId={identity.playerId}
                 selected={selected}
+                onSelectMark={() => { setSelected(null); setGroup([]); }}
                 connected={connected}
                 width={canvasWidth}
                 height={canvasHeight}
-                onFocus={(point) =>
+                onFocus={(point) => {
+                  if (surfaceMode) {
+                    const rect = mapRef.current?.getBoundingClientRect();
+                    if (rect) window.parent.postMessage({ type: 'tabletop:canvas-input', phase: 'focus', x: rect.left + point.x / 100 * rect.width, y: rect.top + point.y / 100 * rect.height }, location.origin);
+                    return;
+                  }
                   setPan({
                     x: ((50 - point.x) / 100) * canvasWidth * zoomRef.current,
                     y: ((50 - point.y) / 100) * canvasHeight * zoomRef.current,
-                  })
-                }
+                  });
+                }}
               />
             </Suspense>
           )}
@@ -2318,6 +2531,42 @@ function App() {
                       )}
                     </div>
                   )}
+                  {canEditSelected && single && !selectedToken.minigame && !selectedToken.prop && (() => {
+                    const tokens = room?.tokens ?? [];
+                    const partner = attachmentPartner(tokens, selectedToken);
+                    const attach = (carrierId?: string) => libraryCall("tabletop:action", {
+                      type: carrierId ? "token:attach" : "token:detach",
+                      sceneId: activeScene?.id,
+                      id: selectedToken.id,
+                      carrierId,
+                    }, "Kaitan token gagal diubah.");
+                    if (partner || selectedToken.attachedTo) return <div className="tq-chips">
+                      <button type="button" className="tq-chip" disabled={!connected} onClick={() => attach()}>
+                        <Link2 size={13} /> Lepas kaitan{partner ? ` · ${partner.name}` : ""}
+                      </button>
+                    </div>;
+                    const options = tokens.filter(token => token.id !== selectedToken.id && !token.minigame && !token.prop && !attachmentPartner(tokens, token));
+                    return !!options.length && <div className="tq-chips">
+                      <label className="tq-owner">
+                        <Link2 size={13} />
+                        <select aria-label="Kaitkan ke token pembawa" value="" disabled={!connected} onChange={event => attach(event.target.value)}>
+                          <option value="" disabled>Kaitkan ke token…</option>
+                          {options.map(token => <option key={token.id} value={token.id}>{token.name}</option>)}
+                        </select>
+                      </label>
+                    </div>;
+                  })()}
+                  {named && <TokenConditionPicker key={selectedToken.id} value={selectedToken.conditions ?? []} disabled={!connected}
+                    onChange={async conditions => {
+                      const reply = await requestPlayerAction("tabletop:action", {
+                        type: "token:update",
+                        sceneId: activeScene?.id,
+                        id: selectedToken.id,
+                        characterRevision: selectedToken.characterRevision,
+                        conditions,
+                      });
+                      if (reply.error) throw new Error(reply.error);
+                    }} />}
                   {visionScene && (
                     <section className="tq-vision" aria-label="Khusus DM">
                       <h3>Khusus DM</h3>
@@ -2436,6 +2685,41 @@ function App() {
                 </div>
                 {diceCount > 1 && rollMode !== "normal" && <small>Advantage/disadvantage hanya untuk satu d20.</small>}
               </div>
+              <details className="dice-appearance-dropdown">
+                <summary>Preview & dice colors</summary>
+                <div className="dice-appearance" style={{ "--dice-preview": diceBodyHex } as React.CSSProperties}>
+                <figure className="dice-preview">
+                  <figcaption>Preview d20</figcaption>
+                  <div className="dice-preview-stage">
+                    <Suspense fallback={null}>
+                      <DiceAppearancePreview color={diceBodyColor} numberColor={myColors?.diceNumberColor} skin={selectedDiceSkin} />
+                    </Suspense>
+                    <div className="dice-skin-swatch dice-preview-fallback" aria-hidden="true">
+                      {selectedDiceTexture && <img src={selectedDiceTexture} alt="" decoding="async" />}
+                      <span style={{ color: myColors?.diceNumberColor ?? diceNumberFallback }}>20</span>
+                    </div>
+                  </div>
+                </figure>
+                <div className="dice-color-pickers">
+                  <label>
+                    <span>Dice color</span>
+                    <PlayerColorPicker label="Dice color" value={myColors?.diceColor} fallback={diceBodyHex} disabled={!connected}
+                      onChange={color => changePlayerColor("diceColor", color)} />
+                  </label>
+                  <label>
+                    <span>Number color</span>
+                    <PlayerColorPicker label="Number color" value={myColors?.diceNumberColor} fallback={diceNumberFallback} disabled={!connected}
+                      onChange={color => changePlayerColor("diceNumberColor", color)} />
+                  </label>
+                </div>
+                </div>
+              </details>
+              <details className="dice-case-dropdown">
+                <summary>Case & Inventory <span>{myColors?.diceCase?.spins ?? 0} spins</span></summary>
+                <DiceCasePanel key={`${room?.id}:${identity?.playerId}`} member={myColors} members={room?.members ?? []} equipped={selectedDiceSkin}
+                  connected={connected} isDM={isDM} storageKey={`dice-case:${room?.id}:${identity?.playerId}`}
+                  request={requestPlayerAction} color={diceBodyColor} numberColor={myColors?.diceNumberColor} />
+              </details>
               <label className="dp-anim">
                 <input
                   type="checkbox"
@@ -2451,7 +2735,7 @@ function App() {
             </div>
           )}
           <RuleSearch open={rulesOpen} onClose={() => setRulesOpen(false)} />
-          {room?.rest && (
+          {!embedded && room?.rest && (
             <RestOverlay
               rest={room.rest}
               isDM={isDM}
@@ -2526,11 +2810,7 @@ function App() {
                   <div className="chat-intro-icon">
                     <Sparkles size={21} />
                   </div>
-                  <strong>Petualangan dimulai!</strong>
-                  <p>
-                    Setiap cerita punya awal. Sapa party-mu dan mulai
-                    petualangan bersama.
-                  </p>
+                  <strong>Chat Room</strong>
                 </div>}
                 {room?.messages.filter((message) => !pendingRollIds.includes(message.id)).map((message) => message.kind === "status" ? (
                   // Baris status dari makro (AFK, kembali, ingin berbicara): ringkas di tengah chat.
@@ -2540,7 +2820,7 @@ function App() {
                     <time>{new Date(message.time).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</time>
                   </div>
                 ) : (
-                  <div className={`message ${message.kind}`} key={message.id}>
+                  <div className={`message ${message.kind}${message.whisperTo ? " whisper" : ""}`} key={message.id}>
                     <div className="message-avatar">
                       {message.kind === "roll" ? (
                         <Dice5 size={17} />
@@ -2558,6 +2838,7 @@ function App() {
                           })}
                         </span>
                       </div>
+                      {message.whisperTo && <div className="message-whisper-label">Whisper ke {message.whisperTo.name}</div>}
                       {message.kind === "roll" && message.roll ? (
                         <div className="message-text has-card">
                           <RollCard roll={message.roll} text={message.text} label={message.label} mastery={message.mastery} />
@@ -2587,26 +2868,50 @@ function App() {
                   </>;
                 })()}
               </div>
+              <div className="chat-recipient">
+                <label htmlFor="chat-recipient">Kirim ke</label>
+                <select id="chat-recipient" value={chatRecipient} disabled={!connected || whisperSending}
+                  onChange={event => { setChatRecipient(event.target.value); setWhisperError(""); }}>
+                  <option value="">Semua pemain</option>
+                  {!chatRecipientExists && <option value={chatRecipient} disabled>Penerima sudah tidak tersedia</option>}
+                  {room?.members.filter(member => member.id !== identity.playerId).map(member =>
+                    <option key={member.id} value={member.id}>{member.name}</option>)}
+                </select>
+                {chatRecipient && <small>DM bisa membaca whisper.</small>}
+              </div>
               <form
-                className="chat-compose"
+                className={`chat-compose${chatRecipient ? " whisper" : ""}`}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (chat.trim()) {
-                    socketRef.current?.emit("chat:send", chat);
+                  const socket = socketRef.current;
+                  if (!socket?.connected || !chat.trim() || whisperSending || !chatRecipientExists) return;
+                  if (!chatRecipient) {
+                    socket.emit("chat:send", chat);
                     setChat("");
+                    return;
                   }
+                  setWhisperSending(true);
+                  setWhisperError("");
+                  socket.timeout(5000).emit("chat:whisper", { text: chat, to: chatRecipient }, (timeout: Error | null, result?: { ok?: boolean; error?: string }) => {
+                    if (socketRef.current !== socket) return;
+                    setWhisperSending(false);
+                    if (timeout || !result?.ok) setWhisperError(result?.error || "Whisper belum bisa dikonfirmasi.");
+                    else setChat(current => current === chat ? "" : current);
+                  });
                 }}
               >
                 <input
-                  placeholder="Tulis pesan..."
+                  placeholder={chatRecipient ? "Tulis whisper..." : "Tulis pesan..."}
+                  aria-label={chatRecipient ? "Pesan whisper" : "Pesan chat"}
                   value={chat}
                   maxLength={500}
                   onChange={(e) => setChat(e.target.value)}
                 />
-                <button disabled={!connected || !chat.trim()} title="Kirim">
+                <button disabled={!connected || !chat.trim() || whisperSending || !chatRecipientExists} title="Kirim">
                   <Send size={18} />
                 </button>
               </form>
+              {whisperError && <p role="alert" className="chat-whisper-error">{whisperError}</p>}
               <div className="chat-tip">
                 <Dice5 size={15} /> Klik “Lempar dadu” untuk roll bersama
               </div>
@@ -2679,7 +2984,7 @@ function App() {
         hidden
         onChange={(e) => void uploadAudio(e.target.files?.[0])}
       />
-      {room?.ambience && <audio ref={ambience} src={room.ambience.url} loop preload="auto" />}
+      {!embedded && room?.ambience && <audio ref={ambience} src={room.ambience.url} loop preload="auto" />}
       <input
         ref={handoutInput}
         type="file"

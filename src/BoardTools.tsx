@@ -24,15 +24,17 @@ import {
   ChevronDown,
   BookOpen,
   Pencil,
+  Eraser,
   GripVertical,
 } from "lucide-react";
 import {
-  conditions,
   MAX_SCENES,
   distance,
   type Scene,
   type Point,
   type Mark,
+  type PlayerColor,
+  isErasableMark,
   canReachDoor,
   lampRadius,
 } from "../server/tabletop";
@@ -42,11 +44,12 @@ import "./monster-sheet.css";
 const Bestiary = lazy(() => import("./Bestiary"));
 import LightCone from "./LightCone";
 import TokenVisionSettings from "./TokenVisionSettings";
+import PlayerColorPalette from "./PlayerColorPalette";
 import { polygonPath, sightPolygon, wallSegments } from "../server/lighting";
 import "./board-tools.css";
 import "./dm-menu.css";
 
-type Tool = "select" | "ruler" | "ping" | Mark["kind"];
+type Tool = "select" | "ruler" | "ping" | "erase" | Mark["kind"];
 
 function clampDmPanel(panel: HTMLDivElement, position: Point): Point {
   const anchor = panel.parentElement;
@@ -69,7 +72,7 @@ type Ping = Point & {
   name: string;
   focus: boolean;
 };
-type Pointer = Point & { playerId: string; name: string };
+type Pointer = Point & { playerId: string; name: string; color?: PlayerColor };
 // Warna pointer klik-kanan: neon, beda tiap orang menurut urutan masuk room (sama di semua layar).
 const pointerColors = ["#22f0ff", "#39ff14", "#ff2bd6", "#ffe600", "#ff7a00", "#ff2e4d", "#b14dff", "#00ffa3", "#4d7cff", "#f8ff6b"];
 function pointerColor(order: string[], id: string) {
@@ -86,6 +89,8 @@ type Props = {
   // Split party: pemain (bukan DM) dan scene tujuan masing-masing.
   players?: { id: string; name: string; online: boolean }[];
   memberOrder?: string[];
+  chosenPointerColor?: PlayerColor;
+  onPointerColorChange: (color: PlayerColor | null) => void;
   playerScenes?: Record<string, string>;
   socket: Socket | null;
   dm: boolean;
@@ -93,6 +98,7 @@ type Props = {
   onPreviewToken: (id: string | null) => void;
   playerId: string;
   selected?: string | null;
+  onSelectMark: () => void;
   connected: boolean;
   width: number;
   height: number;
@@ -107,6 +113,7 @@ const labels: [Tool, string][] = [
   ["rect", "Kotak"],
   ["line", "Garis"],
   ["draw", "Pensil"],
+  ["erase", "Penghapus"],
   ["text", "Teks"],
   ["wall", "Dinding"],
   ["door", "Pintu"],
@@ -123,6 +130,7 @@ const toolIcons = {
   rect: Square,
   line: Minus,
   draw: Pencil,
+  erase: Eraser,
   text: Type,
   wall: BrickWall,
   door: DoorOpen,
@@ -137,6 +145,7 @@ const tabIcons = {
   token: UserRound,
 };
 const penColors = ["#f3d49a", "#ff6b5e", "#6fcf86", "#62b6ff", "#ffffff", "#1b1b1b"];
+const areaKinds = new Set<string>(["circle", "cone", "rect", "line"]);
 const toolGroups: { name: string; description: string; ids: Tool[] }[] = [
   {
     name: "Navigasi",
@@ -146,7 +155,7 @@ const toolGroups: { name: string; description: string; ids: Tool[] }[] = [
   {
     name: "Area & catatan",
     description: "Template spell, gambar bebas, dan penanda peta.",
-    ids: ["draw", "circle", "cone", "rect", "line", "text"],
+    ids: ["draw", "erase", "circle", "cone", "rect", "line", "text"],
   },
   {
     name: "Visibilitas DM",
@@ -188,6 +197,8 @@ export default function BoardTools({
   publishedSceneId,
   players = [],
   memberOrder = [],
+  chosenPointerColor,
+  onPointerColorChange,
   playerScenes = {},
   socket,
   dm,
@@ -195,6 +206,7 @@ export default function BoardTools({
   onPreviewToken,
   playerId,
   selected,
+  onSelectMark,
   connected,
   width,
   height,
@@ -283,15 +295,34 @@ export default function BoardTools({
   const [selectedMarkId, setSelectedMarkId] = useState<string | null>(null);
   useEffect(() => { const toggle = () => { if(!dm)return;setDmMenu(true); setTab('scene'); setOpen(true); }; window.addEventListener('tabletop:dm-menu',toggle); return () => window.removeEventListener('tabletop:dm-menu',toggle); }, [dm]);
   useEffect(() => setSelectedMarkId(null), [scene.id]);
+  useEffect(() => { if (selected) setSelectedMarkId(null); }, [selected]);
   function selectMark(event: React.PointerEvent<SVGElement>, id: string) {
-    if (tool !== "select") return;
+    if (tool !== "select" || event.button !== 0) return;
     event.stopPropagation();
+    onSelectMark();
     setSelectedMarkId(id);
   }
   const [tab, setTab] = useState<"tools" | "scene" | "combat" | "token">(
     "tools",
   );
   const [draft, setDraft] = useState<{ a: Point; b: Point } | null>(null);
+  const erasing = useRef<{ pointerId: number; ids: Set<string> } | null>(null);
+  const [erasePreview, setErasePreview] = useState<ReadonlySet<string>>(new Set());
+  function collectEraseTarget(event: React.PointerEvent<SVGSVGElement>) {
+    const stroke = erasing.current;
+    if (!stroke || stroke.pointerId !== event.pointerId) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-erase-id]");
+    const id = target && event.currentTarget.contains(target) ? target.getAttribute("data-erase-id") : null;
+    if (!id || stroke.ids.has(id)) return;
+    stroke.ids.add(id);
+    setErasePreview(new Set(stroke.ids));
+  }
+  function finishErase(pointerId?: number) {
+    if (pointerId !== undefined && erasing.current?.pointerId !== pointerId) return;
+    erasing.current = null;
+    setErasePreview(new Set());
+  }
+  useEffect(() => { finishErase(); }, [tool, scene.id, connected]);
   // Goresan pensil yang sedang digambar (persen peta) dan warnanya.
   const [stroke, setStroke] = useState<Point[] | null>(null);
   const [penColor, setPenColor] = useState(penColors[0]);
@@ -302,21 +333,24 @@ export default function BoardTools({
   const selectedLamp = dm && !previewTokenId ? lamps.find((m) => m.id === selectedMarkId) : undefined;
   const cellPx = width / scene.grid.columns;
   const lampPx = (m: Mark) => Math.max(1, (lampRadius(m, { ...scene.grid, width, height }) / scene.grid.distance) * cellPx);
-  // Delete menghapus lampu terpilih saja (bukan token yang kebetulan masih terpilih), Esc melepas pilihan.
+  // Tangani Delete sebelum shortcut token ketika bentuk di map yang terpilih.
   const selectedLampId = selectedLamp?.id;
+  const selectedMark = scene.marks.find(mark => mark.id === selectedMarkId);
+  const removableMarkId = selectedMark && (dm || selectedMark.ownerId === playerId) ? selectedMark.id : undefined;
   useEffect(() => {
-    if (!selectedLampId) return;
+    if (!removableMarkId) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable]")) return;
-      if (event.key !== "Delete" && event.key !== "Backspace" && event.key !== "Escape") return;
+      if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key !== "Delete" && event.key !== "Backspace" && !(event.key === "Escape" && selectedLampId)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key !== "Escape") action({ type: "mark:remove", id: selectedLampId });
+      if (event.key !== "Escape") action({ type: "mark:remove", id: removableMarkId });
       setSelectedMarkId(null);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selectedLampId, scene.id, connected]);
+  }, [removableMarkId, selectedLampId, scene.id, connected, socket]);
   const [pings, setPings] = useState<Ping[]>([]);
   const [pointers, setPointers] = useState<Record<string, Pointer>>({});
   const [error, setError] = useState("");
@@ -440,13 +474,6 @@ export default function BoardTools({
         setOpen(false);
         socket?.emit("tabletop:ruler", { sceneId: scene.id, points: [] });
       }
-      if ((event.key === "Delete" || event.key === "Backspace") && selectedMarkId) {
-        const mark = scene.marks.find((item) => item.id === selectedMarkId);
-        if (mark && (dm || mark.ownerId === playerId)) {
-          action({ type: "mark:remove", id: selectedMarkId });
-          setSelectedMarkId(null);
-        }
-      }
       if (event.key.toLowerCase() === "r") {
         setOpen(true);
         setTool((current) => (current === "ruler" ? "select" : "ruler"));
@@ -518,13 +545,14 @@ export default function BoardTools({
       y: snap(y, row, ((scene.grid.offsetY ?? 0) / 100) * row),
     };
   }
-  function shape(mark: Pick<Mark, "kind" | "a" | "b" | "text" | "open" | "points">, key: string) {
+  function shape(mark: Pick<Mark, "kind" | "a" | "b" | "text" | "open" | "points"> & Partial<Pick<Mark, "ownerId">>, key: string) {
     const a = { x: (mark.a.x / 100) * width, y: (mark.a.y / 100) * height },
       b = { x: (mark.b.x / 100) * width, y: (mark.b.y / 100) * height };
     if (mark.kind === "wall" && (!dm || previewTokenId)) return null;
     // Cahaya hanya punya pegangan untuk DM (LampHandles); di sini hanya lingkaran saat sedang dibuat.
     if (mark.kind === "light" && key !== "draft") return null;
     const radius = Math.hypot(b.x - a.x, b.y - a.y);
+    const erasable = tool === "erase" && key !== "draft" && isErasableMark(mark) && (dm || mark.ownerId === playerId);
     const properties = {
       stroke:
         selectedMarkId === key
@@ -539,7 +567,9 @@ export default function BoardTools({
       strokeWidth: selectedMarkId === key ? 4 : 2,
       fill: "#d6ae7030",
       vectorEffect: "non-scaling-stroke" as const,
-      pointerEvents: tool === "select" ? "visiblePainted" as const : "none" as const,
+      pointerEvents: erasable ? "visiblePainted" as const : tool !== "select" ? "none" as const : areaKinds.has(mark.kind) ? "visibleStroke" as const : "visiblePainted" as const,
+      "data-erase-id": erasable ? key : undefined,
+      opacity: erasePreview.has(key) ? .25 : undefined,
       onPointerDown:
         key !== "draft" && tool === "select"
           ? (event: React.PointerEvent<SVGElement>) => selectMark(event, key)
@@ -571,6 +601,9 @@ export default function BoardTools({
           strokeWidth="3"
           paintOrder="stroke"
           fontSize="20"
+          pointerEvents={erasable ? "visiblePainted" : undefined}
+          data-erase-id={erasable ? key : undefined}
+          opacity={erasePreview.has(key) ? .25 : undefined}
         >
           {mark.text}
         </text>
@@ -736,7 +769,7 @@ export default function BoardTools({
   const marksLayer = useMemo(
     () => scene.marks.filter((m) => m.kind !== "reveal").map((m) => shape(m, m.id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scene.marks, scene.id, selectedMarkId, tool, dm, previewTokenId, width, height, connected, socket, playerId, dm ? null : scene.tokens],
+    [scene.marks, scene.id, selectedMarkId, tool, erasePreview, dm, previewTokenId, width, height, connected, socket, playerId, dm ? null : scene.tokens],
   );
   const movableDmMenu = dm && dmMenu;
   const positionedDmMenu = movableDmMenu && dmPanelPosition;
@@ -983,6 +1016,8 @@ export default function BoardTools({
                           );
                         })}
                       </div>
+                      {group.name === "Navigasi" && <PlayerColorPalette label="Warna pointer" value={chosenPointerColor}
+                        disabled={!connected} onChange={onPointerColorChange} />}
                     </section>
                   ))}
                 <div className="board-tool-hint">
@@ -994,11 +1029,15 @@ export default function BoardTools({
                         ? "Klik peta untuk ping. DM: Shift + klik memusatkan kamera party."
                         : tool === "select"
                           ? (scene.gridHidden ? "Grid mati: token bergerak bebas. Alt untuk ikut grid." : "Geser token mengikuti grid. Alt untuk bebas.")
+                          : tool === "erase"
+                            ? "Klik atau seret melewati gambar untuk menghapusnya."
                           : tool === "draw"
                             ? "Seret untuk menggambar bebas. Gambar tetap di peta sampai dihapus (pilih lalu Delete, atau tombol di bawah)."
                           : tool === "light"
                             ? "Klik peta untuk menempel cahaya, atau seret untuk mengatur jangkauannya. Dengan alat Token: klik ikon cahaya untuk mengatur, seret untuk memindahkan."
-                          : "Seret peta untuk membuat bentuk."}
+                          : areaKinds.has(tool)
+                            ? "Seret lalu lepas untuk menyimpan area. Hapus dari Objek di peta, atau pilih tepinya dengan alat Token lalu tekan Delete."
+                            : "Seret peta untuk membuat bentuk."}
                   </p>
                 </div>
                 {tool === "light" && dm && <div className="lamp-fields"><LampRange value={lampRange} unit={scene.grid.unit} onChange={setLampRange} /></div>}
@@ -1106,6 +1145,14 @@ export default function BoardTools({
 
                   <section className="dm-section">
                     <h3>Peta</h3>
+                    <label className="paired-scene-setting">Map pendamping
+                      <select aria-label="Map pendamping" value={scene.pairedSceneId ?? ''} disabled={!connected}
+                        onChange={event => action({ type: 'scene:pair', id: event.target.value || null })}>
+                        <option value="">Satu map</option>
+                        {scenes.filter(other => other.id !== scene.id).map(other => <option key={other.id} value={other.id}>{other.name}</option>)}
+                      </select>
+                    </label>
+                    <p className="paired-scene-note">Dua gambar berdampingan dengan sedikit jarak, tanpa grid atau panel pemisah. Zoom dan geser berlaku untuk keduanya.</p>
                     <button type="button" disabled={!connected} onClick={() => window.dispatchEvent(new Event("tabletop:dm-upload"))}>
                       Unggah atau ganti peta
                     </button>
@@ -1326,17 +1373,6 @@ export default function BoardTools({
                         </label>
                       ))}
                     </div>
-                    <h4>Kondisi</h4>
-                    <div className="condition-chips">
-                      {conditions.map((c) => {
-                        const on = token.conditions?.includes(c) || false;
-                        return (
-                          <button type="button" key={c} className="condition-chip" aria-pressed={on} disabled={!connected} onClick={() => action({ type: "token:update", id: token.id, conditions: on ? token.conditions?.filter((v) => v !== c) || [] : [...(token.conditions || []), c] })}>
-                            {c}
-                          </button>
-                        );
-                      })}
-                    </div>
                     {!dm && token.lightShape === "cone" && !!token.lightRange && (
                       <>
                         <h4>Arah cahaya</h4>
@@ -1433,6 +1469,12 @@ export default function BoardTools({
       onPointerDown={(e) => {
         if (e.button !== 0 || !connected) return;
         e.stopPropagation();
+        if (tool === "erase") {
+          erasing.current = { pointerId: e.pointerId, ids: new Set() };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          collectEraseTarget(e);
+          return;
+        }
         const a = point(e);
         if (tool === "ping") {
           socket?.emit("tabletop:ping", {
@@ -1455,6 +1497,10 @@ export default function BoardTools({
         } catch {}
       }}
       onPointerMove={(e) => {
+        if (tool === "erase") {
+          if (erasing.current) { e.stopPropagation(); collectEraseTarget(e); }
+          return;
+        }
         if (stroke && drawing.current) {
           e.stopPropagation();
           const q = point(e), last = stroke[stroke.length - 1];
@@ -1468,6 +1514,15 @@ export default function BoardTools({
         }
       }}
       onPointerUp={(e) => {
+        if (tool === "erase") {
+          if (erasing.current?.pointerId !== e.pointerId) return;
+          e.stopPropagation();
+          collectEraseTarget(e);
+          const ids = [...erasing.current.ids];
+          finishErase(e.pointerId);
+          if (ids.length) action({ type: "mark:erase", ids });
+          return;
+        }
         drawing.current = false;
         if (stroke) {
           e.stopPropagation();
@@ -1488,22 +1543,26 @@ export default function BoardTools({
           setDraft({ ...draft, b });
           return;
         }
-        // Template shapes are previews only: gone on release. Walls, doors, lights, text, fog still persist.
-        const temporary = ["circle", "cone", "rect", "line"].includes(tool);
         if (tool === "light") {
           // Klik = jangkauan bawaan; seret = jangkauan sesuai seretan.
           const dragged = distance(draft.a, b, { ...scene.grid, width, height, diagonal: "euclidean" });
           action({ type: "mark:add", kind: "light", a: draft.a, b: draft.a, text: "", radius: dragged > scene.grid.distance / 2 ? Math.max(1, Math.min(500, Math.round(dragged))) : lampRange });
-        } else if (tool !== "select" && tool !== "ping" && !temporary)
-          action({ type: "mark:add", kind: tool, a: draft.a, b, text });
+        } else if (tool !== "select" && tool !== "ping") {
+          const zeroArea = areaKinds.has(tool) && (tool === "rect"
+            ? draft.a.x === b.x || draft.a.y === b.y
+            : draft.a.x === b.x && draft.a.y === b.y);
+          if (!zeroArea) action({ type: "mark:add", kind: tool, a: draft.a, b, text: areaKinds.has(tool) ? "" : text });
+        }
         setDraft(null);
       }}
       onPointerCancel={() => {
+        finishErase();
         drawing.current = false;
         setStroke(null);
         setDraft(null);
         setWaypoints([]);
       }}
+      onLostPointerCapture={event => { if (erasing.current) finishErase(event.pointerId); }}
     >
       {marksLayer}
       {dm && !previewTokenId && tool === "select" && (
@@ -1529,7 +1588,7 @@ export default function BoardTools({
       {draft &&
         tool !== "ruler" &&
         shape({ kind: tool as Mark["kind"], ...draft, text }, "draft")}
-      {draft && ["circle", "cone", "rect", "line"].includes(tool) && (() => {
+      {draft && areaKinds.has(tool) && (() => {
         const g = { ...scene.grid, width, height }, u = scene.grid.unit;
         const fmt = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} ${u}`;
         const label = tool === "rect"
@@ -1675,14 +1734,13 @@ export default function BoardTools({
           ),
       )}
       {localPointer && (
-        <g className="board-pointer" style={{ ["--pc" as string]: pointerColor(memberOrder, playerId) }} transform={`translate(${(localPointer.x / 100) * width} ${(localPointer.y / 100) * height})`}>
+        <g className="board-pointer" style={{ ["--pc" as string]: chosenPointerColor ?? pointerColor(memberOrder, playerId) }} transform={`translate(${(localPointer.x / 100) * width} ${(localPointer.y / 100) * height})`}>
           <circle r="4" />
         </g>
       )}
       {Object.values(pointers).filter((pointer) => pointer.playerId !== playerId).map((pointer) => (
-        <g key={pointer.playerId} className="board-pointer board-pointer-remote" style={{ ["--pc" as string]: pointerColor(memberOrder, pointer.playerId), transform: `translate(${(pointer.x / 100) * width}px, ${(pointer.y / 100) * height}px)` }}>
+        <g key={pointer.playerId} className="board-pointer board-pointer-remote" style={{ ["--pc" as string]: pointer.color ?? pointerColor(memberOrder, pointer.playerId), transform: `translate(${(pointer.x / 100) * width}px, ${(pointer.y / 100) * height}px)` }}>
           <circle r="4" />
-          <text x="8" y="3">{pointer.name}</text>
         </g>
       ))}
       {pings.map((p) => (

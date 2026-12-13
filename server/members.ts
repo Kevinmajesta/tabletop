@@ -7,11 +7,12 @@ import type { Character } from './characters.js';
 import type { LibraryItem } from './library.js';
 import { newGame, type Game } from './minigames.js';
 import type { BoardToken, Scene } from './tabletop.js';
+import { mergeDiceCases, type DiceCaseMember } from './dice-case.js';
 
 type Owned = { ownerId: string };
 type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string> };
 export type MemberRoom = {
-  members: Record<string, { name: string; secret: string }>;
+  members: Record<string, { name: string; secret: string } & DiceCaseMember>;
   characters?: Owned[];
   tokens?: Owned[];
   scenes?: { tokens: Owned[] }[];
@@ -47,7 +48,10 @@ export function mergeMembers(room: MemberRoom, keepId: string, fromIds: string[]
     if (sceneId && room.playerScenes && !room.playerScenes[keepId]) room.playerScenes[keepId] = sceneId;
     if (room.playerScenes) delete room.playerScenes[id];
   }
-  for (const id of from) delete room.members[id];
+  for (const id of from) {
+    if (room.members[id] && room.members[keepId]) mergeDiceCases(room.members[keepId], room.members[id]);
+    delete room.members[id];
+  }
 }
 
 // Rapikan data lama: satu nama = satu anggota. Yang dipertahankan adalah identitas yang memiliki paling banyak
@@ -81,7 +85,7 @@ type PartyRoom = Omit<MemberRoom, 'characters' | 'tokens' | 'scenes' | 'minigame
   minigames?: Game[];
   tokens: BoardToken[];
   scenes?: Scene[];
-  messages: { name: string; kind: string; authorId?: string }[];
+  messages: { name: string; kind: string; authorId?: string; whisperTo?: { id: string } }[];
   removedMemberIds?: string[];
 };
 
@@ -169,8 +173,8 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
   const oldNames = new Set([member.name, ...owned.map(character => character.sheet.name)].map(normalizeName));
   for (const other of Object.values(room.members)) oldNames.delete(normalizeName(other.name));
   for (const character of room.characters ?? []) oldNames.delete(normalizeName(character.sheet.name));
-  room.messages = room.messages.filter(message => message.authorId !== undefined
+  room.messages = room.messages.filter(message => message.whisperTo?.id !== playerId && (message.authorId !== undefined
     ? message.authorId !== playerId
-    : message.kind === 'system' || !oldNames.has(normalizeName(message.name)));
+    : message.kind === 'system' || !oldNames.has(normalizeName(message.name))));
   return [...characterIds];
 }

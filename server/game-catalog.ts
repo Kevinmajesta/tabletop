@@ -12,6 +12,7 @@ export const gameKinds = [
   "wordsearch",
   "falsescore",
   "audiotest",
+  "poster",
   "cooprooms",
   "seating",
   "drawing",
@@ -54,6 +55,7 @@ export const gameCatalog: Record<
   wordsearch: { name: "Cari Kata", mark: "A–Z", mode: "party" },
   falsescore: { name: "Partitur Palsu", mark: "♫", mode: "party" },
   audiotest: { name: "Tes Audio", mark: "♪", mode: "party" },
+  poster: { name: "Poster", mark: "▧", mode: "party" },
   cooprooms: {
     name: "Dua Ruangan · Kursi & Sandi",
     mark: "2+2",

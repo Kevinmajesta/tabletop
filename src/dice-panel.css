@@ -2,12 +2,42 @@
    stepper jumlah & modifier berdampingan, mode d20 bergaris bawah. Tanpa kotak-kotak tebal. */
 .app-shell .tabletop-popover.dice-panel {
   width: 356px; padding: 0; border-radius: 12px;
+  max-height: calc(100dvh - 140px); overflow-y: auto;
   background: linear-gradient(180deg, #1a1511f7, #120f0cf7);
   border: 1px solid #3f3424;
   box-shadow: 0 18px 44px #000a;
 }
 .dice-panel .dp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 16px 16px 12px; }
 .dice-panel .dp-kicker { display: block; font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: #8f8168; }
+.dice-panel .dice-appearance { display: grid; grid-template-columns: 124px minmax(0, 1fr); align-items: center; gap: 14px; margin: 12px 16px; }
+.dice-panel .dice-appearance-dropdown { margin: 12px 16px; color: #e2cbb1; font-size: 12px; }
+.dice-panel .dice-appearance-dropdown > summary { padding: 7px 0; cursor: pointer; }
+.dice-panel .dice-appearance-dropdown > .dice-appearance { margin: 8px 0 0; }
+.dice-panel .dice-preview { margin: 0; padding: 6px 0 0; border: 1px solid #554633; border-radius: 8px; background: radial-gradient(ellipse at 50% 65%, #36291c, #211b15 75%); }
+.dice-panel .dice-preview figcaption { text-align: center; font-size: 11px; color: #e2cbb1; }
+.dice-panel .dice-preview-stage { position: relative; display: grid; place-items: center; height: 88px; }
+.dice-panel .dice-preview-canvas { position: absolute; inset: 0; }
+.dice-panel .dice-preview-canvas canvas { display: block; width: 100%; height: 100%; }
+.dice-panel .dice-preview-canvas.is-ready + .dice-preview-fallback { display: none; }
+.dice-panel .dice-skin-swatch.dice-preview-fallback { position: relative; width: 56px; height: 56px; }
+.dice-panel .dice-preview-fallback span { position: absolute; inset: 0; display: grid; place-items: center; font: 700 19px Georgia, serif; text-shadow: 0 1px 3px #000; }
+.dice-panel .dice-color-pickers { display: grid; gap: 8px; }
+.dice-panel .dice-color-pickers label { display: grid; gap: 5px; color: #e2cbb1; font-size: 12px; }
+.dice-panel .dice-color-pickers input { box-sizing: border-box; width: 100%; height: 32px; min-height: 0; padding: 3px; border: 1px solid #66533e; border-radius: 6px; background: #17130f; cursor: pointer; }
+.dice-panel .dice-color-pickers input:focus-visible { outline: 2px solid #f3e6c4; outline-offset: 2px; }
+.dice-panel .dice-color-pickers input:disabled { cursor: default; opacity: .5; }
+.dice-panel .dice-skin-picker { min-width: 0; margin: 12px 16px; color: #e2cbb1; font-size: 12px; }
+.dice-panel .dice-skin-picker summary { padding: 6px 0; cursor: pointer; }
+.dice-panel .dice-skin-picker summary span { float: right; color: #e1bd83; }
+.dice-panel .dice-skin-picker fieldset { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; max-height: 190px; overflow: auto; margin: 2px 0 0; padding: 3px; border: 0; }
+.dice-panel .dice-skin-picker label { position: relative; cursor: pointer; }
+.dice-panel .dice-skin-picker input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
+.dice-panel .dice-skin-picker label > span { display: grid; justify-items: center; gap: 3px; padding: 4px 2px; border: 1px solid #554633; border-radius: 6px; color: #e2cbb1; font-size: 11px; }
+.dice-panel .dice-skin-picker input:checked + span { border-color: #e1bd83; background: #47331e; color: #fff2d4; }
+.dice-panel .dice-skin-picker input:focus-visible + span { outline: 2px solid #f3e6c4; outline-offset: 2px; }
+.dice-panel .dice-skin-picker fieldset:disabled { opacity: .5; }
+.dice-panel .dice-skin-swatch { display: block; width: 38px; height: 34px; clip-path: polygon(50% 0, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%); background: linear-gradient(145deg, #ffffff45, #0006), var(--dice-preview); }
+.dice-panel .dice-skin-swatch img { display: block; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: multiply; opacity: .86; }
 .dice-panel .dp-formula { display: block; margin-top: 2px; font-family: Georgia, "Times New Roman", serif; font-size: 30px; font-weight: 400; line-height: 1.1; color: #f3e6c4; font-variant-numeric: lining-nums tabular-nums; }
 .app-shell .dice-panel .dp-close { width: 28px; height: 28px; min-width: 0; min-height: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: #8f8168; }
 .app-shell .dice-panel .dp-close:hover { background: #ffffff0d; color: #ece2cc; }

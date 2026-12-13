@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Search, X } from 'lucide-react';
 import { ruleEntries } from './rules-reference';
-import { compendiumItems } from '../server/compendium';
+import type { CompendiumItem } from '../server/compendium';
+import { loadItemCompendium } from './item-compendium';
 import './rule-search.css';
 
 type Spell = {
@@ -35,7 +36,7 @@ const textOf = (item: { desc?: unknown; description?: unknown }) => {
 };
 const levelLabel = (level: number) => (level === 0 ? 'Cantrip' : `Level ${level}`);
 
-function buildEntries(catalog: Catalog | null): Entry[] {
+function buildEntries(catalog: Catalog | null, items: CompendiumItem[]): Entry[] {
   const list: Entry[] = ruleEntries.map((rule) => ({
     id: `rule-${rule.name}`, category: rule.kind, name: rule.name, meta: '', summary: rule.summary, body: rule.points,
     haystack: `${rule.name} ${rule.summary} ${rule.points.join(' ')}`.toLowerCase(),
@@ -62,9 +63,18 @@ function buildEntries(catalog: Catalog | null): Entry[] {
     const cats = (item.equipment_categories || []).map((c) => c.name.replace(/-/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())).join(' · ');
     list.push({ id: `item-${item.index}`, category: 'Item', name: item.name, meta: cats || 'Item', summary: body[0] || '', body, haystack: `${item.name} ${cats}`.toLowerCase() });
   }
-  // Compendium potion (bisa diberikan DM ke tas karakter di tab Inventory).
-  for (const potion of compendiumItems)
-    list.push({ id: `potion-${potion.ref}`, category: 'Potion', name: potion.name, meta: potion.rarity, summary: potion.desc, body: [potion.desc, ...(potion.heal ? [`Heal: ${potion.heal}`] : []), 'Beri ke karakter: buka sheet → tab Inventory → Tas → Tambah barang.'], facts: [['Kelangkaan', potion.rarity], ...(potion.heal ? [['Heal', potion.heal] as [string, string]] : [])], haystack: `${potion.name} potion ${potion.rarity}`.toLowerCase() });
+  const equipmentNames = new Set(catalog.equipment.map(item => item.name.toLowerCase()));
+  for (const item of items) {
+    if ((item.source === 'SRD 5.2' || item.source === 'XPHB') && item.rarity === 'Barang biasa' &&
+      equipmentNames.has(item.name.toLowerCase())) continue;
+    list.push({
+      id: `compendium-${item.ref}`, category: item.category === 'Potion' ? 'Potion' : 'Item',
+      name: item.name, meta: `${item.category} · ${item.source}`, summary: item.desc,
+      body: [item.desc, item.heal ? `Heal: ${item.heal}` : '', 'Tambah ke tas dari sheet → Inventory → Tambah barang.'].filter(Boolean),
+      facts: [['Kelangkaan', item.rarity], ['Sumber', `${item.source}${item.page ? ` hlm. ${item.page}` : ''}`], ...(item.attunement ? [['Attunement', 'Perlu'] as [string, string]] : [])],
+      haystack: `${item.name} ${item.category} ${item.rarity} ${item.source}`.toLowerCase(),
+    });
+  }
   for (const feat of catalog.feats || []) {
     const body = textOf(feat);
     list.push({ id: `feat-${feat.index}`, category: 'Feat', name: feat.name, meta: 'Feat', summary: body[0] || '', body, haystack: feat.name.toLowerCase() });
@@ -85,6 +95,7 @@ function score(entry: Entry, query: string) {
 
 export default function RuleSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [items, setItems] = useState<CompendiumItem[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<(typeof categories)[number]>('Semua');
@@ -98,9 +109,12 @@ export default function RuleSearch({ open, onClose }: { open: boolean; onClose: 
     setLoadError(false);
     loadCatalog().then(setCatalog).catch(() => setLoadError(true));
   }, [open, catalog]);
+  useEffect(() => {
+    if (open) void loadItemCompendium().then(setItems, () => setLoadError(true));
+  }, [open]);
   useEffect(() => { if (open) window.setTimeout(() => inputRef.current?.select(), 0); }, [open]);
 
-  const entries = useMemo(() => buildEntries(catalog), [catalog]);
+  const entries = useMemo(() => buildEntries(catalog, items), [catalog, items]);
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     const pool = category === 'Semua' ? entries : entries.filter((e) => e.category === category);
