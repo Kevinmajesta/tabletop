@@ -8,9 +8,12 @@ import type { LibraryItem } from './library.js';
 import { newGame, type Game } from './minigames.js';
 import type { BoardToken, Scene } from './tabletop.js';
 import { mergeDiceCases, type DiceCaseMember } from './dice-case.js';
+import { isCasino, casinoHasStake, cancelCasino } from './casino.js';
+import { removeTriviaPlayer } from './buzz-trivia.js';
+import { reclaimUnoPlayer, removeUnoPlayer, type UnoState, type UnoView } from './uno-mercy.js';
 
 type Owned = { ownerId: string };
-type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string> };
+type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string>; uno?:UnoState|UnoView; casino?: { seats: ({ playerId: string } | null)[] }; trivia?: { winner: string | null; selector: string | null; lastAnswerer: string | null; attempted: string[]; version: number } };
 export type MemberRoom = {
   members: Record<string, { name: string; secret: string } & DiceCaseMember>;
   characters?: Owned[];
@@ -29,6 +32,18 @@ export function transferOwnership(room: MemberRoom, keepId: string, fromIds: str
   for (const character of room.characters || []) if (from.has(character.ownerId)) character.ownerId = keepId;
   for (const token of room.tokens || []) if (from.has(token.ownerId)) token.ownerId = keepId;
   for (const scene of room.scenes || []) for (const token of scene.tokens) if (from.has(token.ownerId)) token.ownerId = keepId;
+  for (const game of room.minigames ?? []) if (game.uno) reclaimUnoPlayer(game as Game, keepId, [...from]);
+  for (const game of room.minigames ?? []) if (game.casino) {
+    for (const seat of game.casino.seats) if (seat && from.has(seat.playerId)) seat.playerId = keepId;
+    game.players = [...new Set(game.casino.seats.flatMap(seat => seat ? [seat.playerId] : []))];
+  }
+  for (const game of room.minigames ?? []) if (game.trivia) {
+    game.players = [...new Set(game.players.map(id => from.has(id) ? keepId : id))];
+    for (const id of from) if (Object.hasOwn(game.scores,id)) { game.scores[keepId] = (game.scores[keepId] ?? 0) + game.scores[id]; delete game.scores[id]; }
+    const s = game.trivia;
+    for (const field of ['winner','selector','lastAnswerer'] as const) if (s[field] && from.has(s[field]!)) s[field] = keepId;
+    s.attempted = [...new Set(s.attempted.map(id => from.has(id) ? keepId : id))]; s.version++;
+  }
 }
 
 export function mergeMembers(room: MemberRoom, keepId: string, fromIds: string[]) {
@@ -106,6 +121,12 @@ function removeFromCombat(scene: Scene, removedTokens: Set<string>) {
 }
 
 export function removePartyMember(room: PartyRoom, playerId: string): string[] {
+  // Refund the whole current round before deleting any of the player's sheets.
+  for (const game of room.minigames ?? []) if (isCasino(game.kind) && game.casino?.seats.some(s => s?.playerId === playerId)) {
+    if (casinoHasStake(game)) cancelCasino(game, room.characters ?? []);
+    game.casino!.seats = game.casino!.seats.map(s => s?.playerId === playerId ? null : s);
+    game.players = game.players.filter(id => id !== playerId);
+  }
   const member = room.members[playerId];
   const characters = room.characters ?? [];
   const owned = characters.filter(character => character.ownerId === playerId);
@@ -147,6 +168,8 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
   }
 
   if (room.minigames) room.minigames = room.minigames.filter(game => !removedTokens.has(game.tokenId)).map(game => {
+    if (game.kind === 'unomercy' || game.kind === 'unoclassic') { removeUnoPlayer(game, playerId); return game; }
+    if (game.kind === 'buzztrivia') { removeTriviaPlayer(game, playerId); return game; }
     delete game.scores[playerId];
     delete game.choices[playerId];
     if (game.jigsaw) {

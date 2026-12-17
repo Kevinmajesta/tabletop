@@ -13,6 +13,8 @@ export const gameKinds = [
   "falsescore",
   "audiotest",
   "poster",
+  "roulette",
+  "blackjack",
   "cooprooms",
   "seating",
   "drawing",
@@ -34,6 +36,9 @@ export const gameKinds = [
   "shift",
   "jigsaw",
   "quiz",
+  "buzztrivia",
+  "unomercy",
+  "unoclassic",
   "lich",
 ] as const;
 export type GameKind = (typeof gameKinds)[number];
@@ -56,6 +61,8 @@ export const gameCatalog: Record<
   falsescore: { name: "Partitur Palsu", mark: "♫", mode: "party" },
   audiotest: { name: "Tes Audio", mark: "♪", mode: "party" },
   poster: { name: "Poster", mark: "▧", mode: "party" },
+  roulette: { name: "Roulette", mark: "◉", mode: "party" },
+  blackjack: { name: "Blackjack", mark: "A♠", mode: "party" },
   cooprooms: {
     name: "Dua Ruangan · Kursi & Sandi",
     mark: "2+2",
@@ -85,6 +92,9 @@ export const gameCatalog: Record<
   shift: { name: "Dungeon yang Berputar", mark: "⟲", mode: "party" },
   jigsaw: { name: "Puzzle Gambar (Jigsaw)", mark: "🧩", mode: "party" },
   quiz: { name: "Ujian Sang Sphinx (Kuis)", mark: "?", mode: "duel" },
+  buzztrivia: { name: "Trivia Night", mark: "BUZZ", mode: "party" },
+  unomercy: { name: "UNO No Mercy", mark: "UNO", mode: "party" },
+  unoclassic: { name: "UNO Classic · 7–0", mark: "7–0", mode: "party" },
   lich: { name: "Perjamuan Sang Lich", mark: "🍷", mode: "party" },
 };
 // Jumlah peserta tetap yang dipilih GM: 2 untuk duel, 1 untuk solo, 0 berarti semua pemain online (party).

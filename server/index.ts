@@ -1,4 +1,5 @@
 import express from "express";
+import { migrateTriviaBoard, isTriviaAudio, isTriviaImage, readTriviaBank } from "./buzz-trivia.js";
 import multer from "multer";
 import { createServer } from "node:http";
 import { randomBytes, randomUUID, randomInt } from "node:crypto";
@@ -106,6 +107,7 @@ import {
   type Game,
   type GameKind,
 } from "./minigames.js";
+import { isCasino, casinoAction, casinoHasStake, cancelCasino, tickCasino } from './casino.js';
 import {
   dedupeMembers,
   mergeMembers,
@@ -204,6 +206,7 @@ try {
       character.currency ??= startingCurrency();
     const migratedScores = new Set<string>();
     room.minigames = (room.minigames || []).map((game) => {
+      if (game.kind === "buzztrivia" && migrateTriviaBoard(game)) removedLegacyGames = true;
       if (["organseal", "bellconcert"].includes(String(game.kind))) {
         migratedScores.add(game.tokenId);
         removedLegacyGames = true;
@@ -285,6 +288,16 @@ app.get("/api/character-catalog", (_req, res) =>
 );
 app.get("/api/item-compendium", (_req, res) => res.json(compendiumItems));
 app.use("/uploads", express.static(uploadDir, { maxAge: "1d" }));
+// Binary fetch endpoint: keep download-manager extensions from intercepting a
+// direct MP3/WAV media URL. The browser player supplies the MIME type in memory.
+app.get("/api/trivia-audio/:id/:format", (req, res) => {
+  const url = `/uploads/${req.params.id}.${req.params.format}`;
+  if (!isTriviaAudio(url) || !existsSync(path.join(uploadDir, path.basename(url)))) {
+    res.status(404).json({ error: "Audio tidak ditemukan." }); return;
+  }
+  res.set({ "Content-Type": "application/octet-stream", "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff" });
+  res.sendFile(path.basename(url), { root: uploadDir, maxAge: "1d" });
+});
 app.use(
   "/manual",
   express.static(path.join(root, "public", "manual"), { maxAge: "1d" }),
@@ -740,6 +753,11 @@ io.on("connection", (socket) => {
       if (game.jigsaw?.config.image) references.add(game.jigsaw.config.image);
       if (game.jigsawSetup?.image) references.add(game.jigsawSetup.image);
       for (const image of game.posterImages ?? []) references.add(image);
+      if (game.kind === 'buzztrivia' && game.trivia && 'bank' in game.trivia)
+        for (const category of game.trivia.bank ?? []) for (const clue of category.clues) {
+          if (clue.audio) references.add(clue.audio);
+          if (clue.image) references.add(clue.image);
+        }
     }
     try {
       const images = [];
@@ -874,6 +892,8 @@ io.on("connection", (socket) => {
             adjustHealth(character!, p.kind, p.amount as number);
           }
           if (p.type === "currency") {
+            if (room.minigames?.some(game => casinoHasStake(game, character!.id)))
+              throw new Error('Selesaikan atau batalkan taruhan kasino sebelum mengedit kantong.');
             const submitted = p.currency as Record<string, unknown> | null;
             if (
               !submitted ||
@@ -1173,6 +1193,10 @@ io.on("connection", (socket) => {
         const item = findLibraryItem(room, token);
         if (item) item.characterId = character!.id;
       } else if (p.type === "delete") {
+        if (room.minigames?.some(game => casinoHasStake(game, character!.id))) {
+          respond({ error: 'Selesaikan atau batalkan taruhan karakter sebelum menghapusnya.' });
+          return;
+        }
         // Hapus karakter: DM atau pemiliknya (dicek di atas). Token yang tertaut tetap di peta, hanya lepas dari sheet.
         room.characters = room.characters.filter((c) => c.id !== character!.id);
         for (const scene of room.scenes || [])
@@ -1315,6 +1339,10 @@ io.on("connection", (socket) => {
         const target = room.scenes!.find((s) => s.id === p.id);
         if (!dm || !target) {
           fail("Scene tidak tersedia.");
+          return;
+        }
+        if (room.minigames?.some(game => target.tokens.some(token => token.id === game.tokenId) && casinoHasStake(game))) {
+          fail('Selesaikan atau batalkan taruhan kasino di scene ini sebelum menghapusnya.');
           return;
         }
         if (room.scenes!.length <= 1) {
@@ -2689,7 +2717,32 @@ io.on("connection", (socket) => {
             return;
           }
         }
-        if (action.type === "declare" && game.kind !== "poster") {
+        if (game.kind === 'unomercy' || game.kind === 'unoclassic') {
+          if (action.type === 'uno:start' && (!socket.data.isDM || !Array.isArray(action.players) || !action.players.every(id=>typeof id==='string' && Object.hasOwn(room.members,id)))) {
+            respond({error:'DM harus memilih peserta dari anggota party.'});return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+        } else if (game.kind === 'buzztrivia') {
+          const audioUrls = action.type === 'trivia:edit' ? [action.audio] : action.type === 'trivia:bank' ? (readTriviaBank(action.bank) ?? []).flatMap(c => c.clues.map(q => q.audio)) : [];
+          if (audioUrls.some(url => isTriviaAudio(url) && !existsSync(path.join(uploadDir, path.basename(url))))) {
+            respond({ error: 'File audio tidak ditemukan. Unggah ulang potongan lagu di editor.' }); return;
+          }
+          const imageUrls = action.type === 'trivia:edit' ? [action.image] : action.type === 'trivia:bank' ? (readTriviaBank(action.bank) ?? []).flatMap(c => c.clues.map(q => q.image)) : [];
+          if (imageUrls.some(url => isTriviaImage(url) && !existsSync(path.join(uploadDir, path.basename(url))))) {
+            respond({ error: 'File gambar tidak ditemukan. Unggah ulang gambar di editor.' }); return;
+          }
+          if (action.type === 'trivia:start' && (
+            !socket.data.isDM || !Array.isArray(action.players) ||
+            !action.players.every(id => typeof id === 'string' && Object.hasOwn(room.members, id) && !room.members[id].dm && !isDMName(room.members[id].name) &&
+              ![...io.sockets.sockets.values()].some(peer => peer.data.roomId === room.id && peer.data.playerId === id && peer.data.isDM))
+          )) {
+            respond({ error: 'Pilih peserta dari anggota party; DM bertugas sebagai host.' }); return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+        } else if (isCasino(game.kind)) {
+          error = casinoAction(game, room, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+          if (!error) undoStates.delete(room.id);
+        } else if (action.type === "declare" && game.kind !== "poster") {
           if (!socket.data.isDM) {
             respond({ error: "Hanya GM boleh deklarasikan permainan." });
             return;
@@ -3047,6 +3100,10 @@ io.on("connection", (socket) => {
         : undefined;
     scene.tokens = scene.tokens.filter((t) => t.id !== id);
     for (const remaining of scene.tokens) if (remaining.attachedTo === id) delete remaining.attachedTo;
+    for (const game of room.minigames ?? []) if (game.tokenId === id && isCasino(game.kind)) {
+      cancelCasino(game, room.characters ?? []);
+      undoStates.delete(room.id);
+    }
     room.minigames = room.minigames?.filter((game) => game.tokenId !== id);
     scene.combat.ids = scene.combat.ids.filter((value) => value !== id);
     scene.combat.turn = Math.min(
@@ -3921,7 +3978,7 @@ const audioUpload = multer({
     ),
 });
 app.post(
-  "/api/rooms/:id/audio",
+  ["/api/rooms/:id/audio", "/api/rooms/:id/audio/trivia"],
   (req, res, next) => {
     const room = rooms[req.params.id.toUpperCase()];
     const player = clean(req.headers["x-player-id"], 100);
@@ -3955,6 +4012,9 @@ app.post(
         .status(400)
         .json({ error: "Gunakan file MP3, OGG, atau WAV (maks 15 MB)." });
       return;
+    }
+    if (req.path.endsWith('/trivia')) {
+      res.json({ ok: true, url: `/uploads/${req.file.filename}` }); return;
     }
     room.ambience = {
       url: `/uploads/${req.file.filename}`,
@@ -4165,6 +4225,15 @@ const dist = path.join(root, "dist");
 app.use(express.static(dist));
 app.get("*", (_req, res) => res.sendFile(path.join(dist, "index.html")));
 const port = Number(process.env.PORT) || 3001;
+// Settlement belongs to the server. Persisted deadlines also recover a wheel
+// spin after a restart, even if every browser has closed the minigame dialog.
+setInterval(() => {
+  for (const room of Object.values(rooms)) {
+    let changed = false;
+    for (const game of room.minigames ?? []) if (tickCasino(game, room)) changed = true;
+    if (changed) { undoStates.delete(room.id); save(); broadcast(room); }
+  }
+}, 200).unref();
 http.listen(port, "0.0.0.0", () =>
   console.log(`Meja Petualang berjalan di http://localhost:${port}`),
 );

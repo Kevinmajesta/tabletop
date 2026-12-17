@@ -1118,6 +1118,18 @@ function App() {
   }
 
   // Gambar untuk Puzzle Gambar: diunggah GM dari dalam minigame, server hanya menyimpan dan mengembalikan alamatnya.
+  async function uploadTriviaAudio(file: File): Promise<string> {
+    if (!identity) throw new Error("Masuk ke ruang dulu.");
+    if (!["audio/mpeg", "audio/ogg", "audio/wav", "audio/x-wav"].includes(file.type) || file.size > 15 * 1024 * 1024) throw new Error("Gunakan MP3, OGG, atau WAV maksimal 15 MB.");
+    const form = new FormData(); form.append("audio", file);
+    const response = await fetch(`/api/rooms/${roomId}/audio/trivia`, {
+      method: "POST", headers: { "x-player-id": identity.playerId, "x-player-secret": identity.playerSecret, "x-dm-key": identity.dmKey || "" }, body: form,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.url !== "string") throw new Error(result.error || "Upload audio gagal.");
+    return result.url;
+  }
+
   async function uploadPuzzleImage(file: File): Promise<string> {
     if (!identity) throw new Error("Masuk ke ruang dulu.");
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("Gunakan gambar PNG, JPG, atau WebP.");
@@ -1750,7 +1762,7 @@ function App() {
       )}
       {activeScene && (
         <Suspense fallback={null}>
-          <Minigames games={room?.minigames || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage}
+          <Minigames games={room?.minigames || []} characters={room?.characters || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage} uploadTriviaAudio={uploadTriviaAudio}
             areaTools={isDM && displayMap ? {
               tokens: areaTokens,
               shown: showMinigameAreas,

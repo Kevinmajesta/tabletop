@@ -40,7 +40,7 @@ test('server: DM menghapus anggota beserta datanya di semua map, termasuk pemain
   map2.tokens = [token('gone2', 'gone'), token('keep2', 'keep'), token('offline2', 'offline')];
   const member = name => ({ name, secret: `secret-${name}` });
   const item = (id, ownerId) => ({ id, ownerId, image: '/uploads/shared.png', name: id, size: 1, createdAt: 0 });
-  const character = (id, ownerId, name) => ({ id, ownerId, revision: 1, sheet: { name, features: [] }, currency: {} });
+  const character = (id, ownerId, name) => ({ id, ownerId, revision: 1, build: { classId: 'fighter' }, sheet: { name, level: 1, features: [] }, currency: {} });
   const msg = (id, name, authorId) => ({ id, name, authorId, text: 'Pesan', kind: 'chat', time: 0 });
   const room = {
     id: 'PARTY', title: 'Cleanup', dmKey: 'party-key', map: null, tokens: map1.tokens,
