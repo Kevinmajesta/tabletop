@@ -1,4 +1,5 @@
 import express from "express";
+import { mapTileStore } from "./map-tiles.js";
 import { migrateTriviaBoard, isTriviaAudio, isTriviaImage, readTriviaBank } from "./buzz-trivia.js";
 import multer from "multer";
 import { createServer } from "node:http";
@@ -287,6 +288,20 @@ app.get("/api/character-catalog", (_req, res) =>
   res.json(catalogFor({ ruleset: "srd-2024" })),
 );
 app.get("/api/item-compendium", (_req, res) => res.json(compendiumItems));
+const tileCacheDir = path.join(dataDir, "map-tiles");
+const mapTiles = mapTileStore(uploadDir, path.join(root, "public"), tileCacheDir);
+app.use("/map-tiles", express.static(tileCacheDir, { maxAge: "1y", immutable: true, index: false }));
+app.get("/api/map-image", async (req, res) => {
+  if (typeof req.query.src !== "string") { res.status(400).json({ error: "Invalid map" }); return; }
+  try {
+    const info = await mapTiles.prepare(req.query.src);
+    if (!info) { res.status(404).json({ error: "Map unavailable" }); return; }
+    res.set("Cache-Control", "no-cache").json(info);
+  } catch (error) {
+    console.error("Map tiles unavailable:", error);
+    res.status(503).json({ error: "Map tiles unavailable" });
+  }
+});
 app.use("/uploads", express.static(uploadDir, { maxAge: "1d" }));
 // Binary fetch endpoint: keep download-manager extensions from intercepting a
 // direct MP3/WAV media URL. The browser player supplies the MIME type in memory.
@@ -4137,6 +4152,7 @@ app.post(
       const previous = scene.map;
       scene.map = url;
       room.map = url;
+      void mapTiles.prepare(url).catch(error => console.error("Map tile preparation failed:", error));
       if (
         previous?.startsWith("/uploads/") &&
         !Object.values(rooms).some(
@@ -4151,7 +4167,7 @@ app.post(
             ),
         )
       )
-        void unlink(path.join(uploadDir, path.basename(previous))).catch(
+        void mapTiles.discard(previous).then(() => unlink(path.join(uploadDir, path.basename(previous)))).catch(
           (error) => console.error("Gagal menghapus peta lama:", error),
         );
     } else if (typeof req.body.replaceToken === "string" && req.body.replaceToken) {

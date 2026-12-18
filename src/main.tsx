@@ -1,3 +1,4 @@
+import MapImage, { useMapImage, type MapImageHandle } from './MapImage';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from 'react-dom';
@@ -30,7 +31,6 @@ import {
   RotateCw,
   Send,
   Shield,
-  Sparkles,
   Trash2,
   UserRound,
   Skull,
@@ -47,7 +47,7 @@ import "./characters.css";
 import "./theme.css";
 import "./start-templates/template-3.css"; // ganti ke template-1.css / template-2.css untuk tampilan lain
 import DieIcon from "./DieIcon";
-import RollCard from "./RollCard";
+import ChatMessages, { type Message } from "./ChatMessages";
 import RuleSearch from "./RuleSearch";
 import TokenVisionSettings from "./TokenVisionSettings";
 import AdjacentMap, { type AdjacentMapHandle } from "./AdjacentMap";
@@ -113,6 +113,7 @@ import DiceCasePanel, { type CaseReply } from "./DiceCasePanel";
 import type { DiceCase } from "../server/dice-case";
 import { automaticDiceNumberColor, diceSkinPreview } from "./dice-skins";
 
+const emptyMessages: Message[] = [];
 const MAP_MIN_ZOOM = 0.5;
 const MAP_MAX_ZOOM = 10;
 const TOKEN_ROTATION_STEP = 15;
@@ -141,17 +142,7 @@ function tokenImageTransform(token: Token): React.CSSProperties | undefined {
   const parts = [token.rotation && !token.prop ? `rotate(${token.rotation}deg)` : "", token.flipped ? "scaleX(-1)" : ""].filter(Boolean);
   return parts.length ? { transform: parts.join(" ") } : undefined;
 }
-type Message = {
-  id: string;
-  whisperTo?: { id: string; name: string };
-  name: string;
-  text: string;
-  time: number;
-  kind: "chat" | "roll" | "system" | "status";
-  roll?: { sides: number; modifier: number; values: number[]; total: number };
-  label?: string;
-  mastery?: { name: string; note: string };
-};
+
 type Room = {
   id: string;
   title: string;
@@ -355,6 +346,7 @@ function App() {
   const zoomRef = useRef(zoom);
   const panRef = useRef({ x: 0, y: 0 });
   const worldRef = useRef<HTMLDivElement>(null);
+  const mapImageRef = useRef<MapImageHandle>(null);
   const adjacentMapRef = useRef<AdjacentMapHandle>(null);
   const cameraBounds = useRef({ viewport: { width: 1200, height: 800 }, world: { width: 1200, height: 800, primaryWidth: 1200, secondaryLeft: 1200 } });
   const cameraFrame = useRef<number | null>(null);
@@ -378,6 +370,7 @@ function App() {
       cameraFrame.current = null;
       if (worldRef.current) worldRef.current.style.transform = cameraTransform(panRef.current, zoomRef.current);
       adjacentMapRef.current?.paint(panRef.current, zoomRef.current);
+      mapImageRef.current?.paint();
     });
   }
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -595,6 +588,7 @@ function App() {
   const nextCombatant = combatants.length > 1 ? combatants[(combatTurn + 1) % combatants.length] : undefined;
   const nextCombatantLabel = nextCombatant && <small>Berikutnya: {nextCombatant.name || "Tanpa nama"}</small>;
   const displayMap = activeScene?.map;
+  const mapImage = useMapImage(displayMap);
   const pairedScene = !embedded && !(isDM && dualScene) ? room?.pairedScene : null;
   function pairScene(id: string | null) {
     const socket = socketRef.current;
@@ -615,6 +609,7 @@ function App() {
       panRef.current = { x: camera.x, y: camera.y };
       zoomRef.current = camera.zoom;
       if (worldRef.current) worldRef.current.style.transform = cameraTransform(panRef.current, camera.zoom);
+      mapImageRef.current?.paint();
       if (surfaceSizeRef.current?.width !== camera.width || surfaceSizeRef.current.height !== camera.height) {
         surfaceSizeRef.current = { width: camera.width, height: camera.height };
         setSurfaceSize(surfaceSizeRef.current);
@@ -958,31 +953,23 @@ function App() {
     messagesEnd.current?.scrollIntoView({ behavior: "smooth" });
   }, [room?.messages.at(-1)?.id, pendingRollIds]);
   useEffect(() => {
-    if (!displayMap) return;
+    if (!displayMap || !mapImage.ready) return;
     let active = true;
+    const applySize = (width: number, height: number) => {
+      if (!active) return;
+      setMapSize({ width, height });
+      if (isDM && activeScene && (activeScene.grid.width !== width || activeScene.grid.height !== height))
+        socketRef.current?.emit("tabletop:action", { type: "grid", sceneId: activeScene.id, width, height });
+    };
+    if (mapImage.info) {
+      applySize(mapImage.info.width, mapImage.info.height);
+      return () => { active = false; };
+    }
     const image = new Image();
-    image.onload = () => {
-      if (active) {
-        setMapSize({ width: image.naturalWidth, height: image.naturalHeight });
-        if (
-          isDM &&
-          activeScene &&
-          (activeScene.grid.width !== image.naturalWidth ||
-            activeScene.grid.height !== image.naturalHeight)
-        )
-          socketRef.current?.emit("tabletop:action", {
-            type: "grid",
-            sceneId: activeScene.id,
-            width: image.naturalWidth,
-            height: image.naturalHeight,
-          });
-      }
-    };
+    image.onload = () => applySize(image.naturalWidth, image.naturalHeight);
     image.src = displayMap;
-    return () => {
-      active = false;
-    };
-  }, [displayMap, isDM, activeScene?.id]);
+    return () => { active = false; image.onload = null; };
+  }, [displayMap, mapImage.ready, mapImage.info, isDM, activeScene?.id]);
   useEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -1954,7 +1941,7 @@ function App() {
                   width: canvasWidth,
                   height: canvasHeight,
                   left: 0, top: 0, transform: 'none',
-                  backgroundImage: `url("${displayMap}")`,
+
                 }}
                 onPointerDown={(e) => {
                   if (e.target !== e.currentTarget || e.button !== 0) return;
@@ -1998,6 +1985,7 @@ function App() {
                 }}
                 onPointerCancel={(e) => { if (box?.pointerId === e.pointerId) setBox(null); else stopPan(e); }}
               >
+                <MapImage ref={mapImageRef} src={displayMap} info={mapImage.info} ready={mapImage.ready} viewport={boardRef} />
                 {box && <div className="select-box" style={{ left: `${Math.min(box.x0, box.x1)}%`, top: `${Math.min(box.y0, box.y1)}%`, width: `${Math.abs(box.x1 - box.x0)}%`, height: `${Math.abs(box.y1 - box.y0)}%` }} />}
                 {gridVisible && (
                   <div
@@ -2817,55 +2805,7 @@ function App() {
                   )}
                 </span>
               </div>
-              <div className="messages">
-                {!room?.messages.length && <div className="chat-intro">
-                  <div className="chat-intro-icon">
-                    <Sparkles size={21} />
-                  </div>
-                  <strong>Chat Room</strong>
-                </div>}
-                {room?.messages.filter((message) => !pendingRollIds.includes(message.id)).map((message) => message.kind === "status" ? (
-                  // Baris status dari makro (AFK, kembali, ingin berbicara): ringkas di tengah chat.
-                  <div className={`message-status${/berbicara$/.test(message.text) ? " hand" : /AFK/.test(message.text) ? " afk" : ""}`} key={message.id}>
-                    {/berbicara$/.test(message.text) ? <Hand size={14} /> : /AFK/.test(message.text) ? <Coffee size={14} /> : <LogIn size={14} />}
-                    <span>{message.text}</span>
-                    <time>{new Date(message.time).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</time>
-                  </div>
-                ) : (
-                  <div className={`message ${message.kind}${message.whisperTo ? " whisper" : ""}`} key={message.id}>
-                    <div className="message-avatar">
-                      {message.kind === "roll" ? (
-                        <Dice5 size={17} />
-                      ) : (
-                        message.name.charAt(0).toUpperCase()
-                      )}
-                    </div>
-                    <div className="message-body">
-                      <div className="message-meta">
-                        <strong>{message.name}</strong>
-                        <span>
-                          {new Date(message.time).toLocaleTimeString("id-ID", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </div>
-                      {message.whisperTo && <div className="message-whisper-label">Whisper ke {message.whisperTo.name}</div>}
-                      {message.kind === "roll" && message.roll ? (
-                        <div className="message-text has-card">
-                          <RollCard roll={message.roll} text={message.text} label={message.label} mastery={message.mastery} />
-                        </div>
-                      ) : (
-                        <div className="message-text">
-                          {message.kind === "roll" && <Dice5 size={15} />}{" "}
-                          {message.text}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-                <div ref={messagesEnd} />
-              </div>
+              <ChatMessages messages={room?.messages ?? emptyMessages} pendingRollIds={pendingRollIds} endRef={messagesEnd} />
               <div className="chat-macros" role="group" aria-label="Makro status">
                 {(() => {
                   const mine = room?.members.find((m) => m.id === identity.playerId)?.status;

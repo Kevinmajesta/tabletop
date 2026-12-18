@@ -148,11 +148,11 @@ test('pointer cancellation retains the last map position instead of jumping to s
 });
 
 test('camera paints once for an input burst, keeps the latest zoom and never rerenders the app', () => {
-  const frames = new Map(), mirrored = []; let writes = 0;
+  const frames = new Map(), mirrored = []; let writes = 0, tilePaints = 0;
   const style = {};
   Object.defineProperty(style, 'transform', { set(value) { writes++; this.last = value; } });
   const ctx = { panRef: { current: { x: 0, y: 0 } }, cameraFrame: { current: null }, surfaceMode: false,
-    worldRef: { current: { style } }, zoomRef: { current: 1 }, cameraTransform, boundMapPan,
+    mapImageRef: { current: { paint: () => tilePaints++ } }, worldRef: { current: { style } }, zoomRef: { current: 1 }, cameraTransform, boundMapPan,
     cameraBounds: { current: { viewport: { width: 1200, height: 800 }, world: { width: 1000, height: 600 } } }, adjacentMapRef: { current: { paint: (pan, zoom) => mirrored.push({ ...pan, zoom }) } },
     requestAnimationFrame: fn => { frames.set(1, fn); return 1; },
   };
@@ -169,13 +169,14 @@ test('camera paints once for an input burst, keeps the latest zoom and never rer
   ctx.pan(current => ({ x: current.x + 25, y: current.y }));
   frames.get(1)();
   assert.equal(writes, 2);
+  assert.equal(tilePaints, 2);
   assert.equal(style.last, cameraTransform({ x: 125, y: -100 }, 2));
 });
 
 test('incoming camera changes paint immediately without a React rerender on every drag', () => {
   const listeners = new Map(), sizes = [], zooms = [], parent = {}, style = {};
   const ctx = { surfaceMode: true, readSurfaceCamera, cameraTransform,
-    panRef: { current: { x: 0, y: 0 } }, zoomRef: { current: 1 }, worldRef: { current: { style } },
+    panRef: { current: { x: 0, y: 0 } }, zoomRef: { current: 1 }, mapImageRef: { current: null }, worldRef: { current: { style } },
     surfaceSizeRef: { current: null }, sharedZoomRef: { current: 1 },
     setSurfaceSize: value => sizes.push(value), setSharedZoom: value => zooms.push(value),
     location: { origin: 'http://localhost' }, useEffect: setup => setup(),
@@ -256,7 +257,7 @@ test('development effect cleanup can replay without permanently locking the came
   const frames = new Map(); let frameId = 0, cleanup;
   const ctx = {
     panRef: { current: { x: 0, y: 0 } }, cameraFrame: { current: null }, surfaceMode: false,
-    worldRef: { current: null }, zoomRef: { current: 1 }, cameraTransform, boundMapPan,
+    mapImageRef: { current: null }, worldRef: { current: null }, zoomRef: { current: 1 }, cameraTransform, boundMapPan,
     cameraBounds: { current: { viewport: { width: 1200, height: 800 }, world: { width: 1000, height: 600 } } }, adjacentMapRef: { current: null },
     surfaceInputFrame: { current: null }, pendingSurfaceInput: { current: null },
     requestAnimationFrame: fn => { frames.set(++frameId, fn); return frameId; }, cancelAnimationFrame: id => frames.delete(id),

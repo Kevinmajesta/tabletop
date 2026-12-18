@@ -3,37 +3,74 @@ import type { Socket } from 'socket.io-client';
 import type { Game } from '../server/minigames';
 import type { Character } from '../server/characters';
 import { isCasino } from '../server/casino';
-import CasinoTable from './CasinoTable';
-import TriviaNight from './TriviaNight';
-import UnoMercy from './UnoMercy';
 import { gameCatalog, fixedPlayers, isOpenParty, type GameKind } from '../server/game-catalog';
 import type { BoardToken, MinigameAreaShape } from '../server/tabletop';
 import './minigames.css';
-import Crossword from './Crossword';
-import WordSearch from './WordSearch';
-import Poster from './Poster';
-import FalseScore from './FalseScore';
-import CoopPuzzle from './CoopPuzzle';
-import WallClock from './WallClock';
-import RelicScale from './RelicScale';
-import TornJournal from './TornJournal';
-import Cryptex from './Cryptex';
-import TileFloor from './TileFloor';
-import Whodunit from './Whodunit';
-import Lockpick from './Lockpick';
-import Ritual from './Ritual';
-import QuickMath from './QuickMath';
-import MirrorRoom from './MirrorRoom';
-import WireHack from './WireHack';
-import TavernBill from './TavernBill';
-import Alchemy from './Alchemy';
-import Potion from './Potion';
-import Compass from './Compass';
-import Runes from './Runes';
-import Shift from './Shift';
-import Jigsaw from './Jigsaw';
-import Quiz from './Quiz';
-import Lich from './Lich';
+
+import { deferredMinigame } from './deferred-minigame';
+
+const CasinoTable = deferredMinigame(() => import('./CasinoTable'));
+const TriviaNight = deferredMinigame(() => import('./TriviaNight'));
+const UnoMercy = deferredMinigame(() => import('./UnoMercy'));
+const Crossword = deferredMinigame(() => import('./Crossword'));
+const WordSearch = deferredMinigame(() => import('./WordSearch'));
+const Poster = deferredMinigame(() => import('./Poster'));
+const FalseScore = deferredMinigame(() => import('./FalseScore'));
+const CoopPuzzle = deferredMinigame(() => import('./CoopPuzzle'));
+const WallClock = deferredMinigame(() => import('./WallClock'));
+const RelicScale = deferredMinigame(() => import('./RelicScale'));
+const TornJournal = deferredMinigame(() => import('./TornJournal'));
+const Cryptex = deferredMinigame(() => import('./Cryptex'));
+const TileFloor = deferredMinigame(() => import('./TileFloor'));
+const Whodunit = deferredMinigame(() => import('./Whodunit'));
+const Lockpick = deferredMinigame(() => import('./Lockpick'));
+const Ritual = deferredMinigame(() => import('./Ritual'));
+const QuickMath = deferredMinigame(() => import('./QuickMath'));
+const MirrorRoom = deferredMinigame(() => import('./MirrorRoom'));
+const WireHack = deferredMinigame(() => import('./WireHack'));
+const TavernBill = deferredMinigame(() => import('./TavernBill'));
+const Alchemy = deferredMinigame(() => import('./Alchemy'));
+const Potion = deferredMinigame(() => import('./Potion'));
+const Compass = deferredMinigame(() => import('./Compass'));
+const Runes = deferredMinigame(() => import('./Runes'));
+const Shift = deferredMinigame(() => import('./Shift'));
+const Jigsaw = deferredMinigame(() => import('./Jigsaw'));
+const Quiz = deferredMinigame(() => import('./Quiz'));
+const Lich = deferredMinigame(() => import('./Lich'));
+
+const minigamePreloads: Partial<Record<GameKind, () => Promise<void>>> = {
+  roulette: CasinoTable.preload,
+  blackjack: CasinoTable.preload,
+  buzztrivia: TriviaNight.preload,
+  unoclassic: UnoMercy.preload,
+  unomercy: UnoMercy.preload,
+  crossword: Crossword.preload,
+  ttspilihan: Crossword.preload,
+  wordsearch: WordSearch.preload,
+  poster: Poster.preload,
+  falsescore: FalseScore.preload,
+  cooprooms: CoopPuzzle.preload,
+  wallclock: WallClock.preload,
+  relicscale: RelicScale.preload,
+  journal: TornJournal.preload,
+  cryptex: Cryptex.preload,
+  tilefloor: TileFloor.preload,
+  whodunit: Whodunit.preload,
+  lockpick: Lockpick.preload,
+  ritual: Ritual.preload,
+  quickmath: QuickMath.preload,
+  mirrors: MirrorRoom.preload,
+  wirehack: WireHack.preload,
+  tavern: TavernBill.preload,
+  alchemy: Alchemy.preload,
+  potion: Potion.preload,
+  compass: Compass.preload,
+  runes: Runes.preload,
+  shift: Shift.preload,
+  jigsaw: Jigsaw.preload,
+  quiz: Quiz.preload,
+  lich: Lich.preload,
+};
 
 export const gameNames = Object.fromEntries(Object.entries(gameCatalog).map(([kind, entry]) => [kind, entry.name]));
 const choices: Record<string, string> = { rock: 'Batu', paper: 'Kertas', scissors: 'Gunting' };
@@ -105,6 +142,14 @@ export default function Minigames({ games, characters = [], socket, dm, playerId
     draw: (kind: GameKind, shape: MinigameAreaShape, tokenId?: string) => void;
   };
 }) {
+  const installedKinds = [...new Set(games.map(item => item.kind))].sort().join(',');
+  useEffect(() => {
+    for (const kind of installedKinds.split(',')) {
+      // Prefetch only visible, installed games; an opened game offers retry on failure.
+      void minigamePreloads[kind as GameKind]?.().catch(() => {});
+    }
+  }, [installedKinds]);
+
   const [participants, setParticipants] = useState<string[]>([]);
   const [response, setResponse] = useState('');
   const seenDeclarations = useRef(new Map<string, number>());

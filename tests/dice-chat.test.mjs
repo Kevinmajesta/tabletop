@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+const chatMessages = readFileSync(new URL('../src/ChatMessages.tsx', import.meta.url), 'utf8');
 const scene = readFileSync(new URL('../src/DiceScene.tsx', import.meta.url), 'utf8');
 
 test('consecutive rolls release their own chat result after 2.5 seconds independently of physics', () => {
@@ -17,9 +18,9 @@ test('consecutive rolls release their own chat result after 2.5 seconds independ
     setPendingRollIds(update) { pendingRollIds = update(pendingRollIds); },
     window: { setTimeout(callback, delay) { assert.equal(delay, 2500); timers.push(callback); return callback; } },
   });
-  const expression = main.match(/room\?\.messages\.filter\(.*?\)(?=\.map\(\(message\))/)?.[0];
+  const expression = chatMessages.match(/messages\.filter\(.*?\)(?=\.map\(message)/)?.[0];
   const room = { messages: [{ id: 'first' }, { id: 'second' }, { id: 'chat' }] };
-  const visible = () => Array.from(runInNewContext(expression, { room, pendingRollIds }), message => message.id);
+  const visible = () => Array.from(runInNewContext(expression, { messages: room.messages, pendingRollIds }), message => message.id);
   receive('first');
   receive('second');
   assert.deepEqual(visible(), ['chat']);
