@@ -61,7 +61,7 @@ test('dealing, hand transfers, roulette reveals and winner have dedicated animat
 
 test('UNO voice is announced once per event and still works when the next hand restarts its event IDs',()=>{
   const refs=[],effects=[],spoken=[],runtime={};let refIndex=0;
-  const fakeReact={...require('react'),useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],useRef:initial=>refs[refIndex++]??(refs[refIndex-1]={current:initial}),useEffect:fn=>effects.push(fn)};
+  const fakeReact={...require('react'),useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],useRef:initial=>refs[refIndex++]??(refs[refIndex-1]={current:initial}),useEffect:fn=>effects.push(fn),useLayoutEffect:fn=>effects.push(fn)};
   runInNewContext(compiled,{exports:runtime,require:path=>path==='react'?fakeReact:path.endsWith('.css')?{}:require(path),window:{setTimeout:()=>1,clearTimeout:()=>{},setInterval:()=>1,clearInterval:()=>{},speechSynthesis:{speak:voice=>spoken.push(voice.text)}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}}});
   const g=table();g.uno.announcement={id:1,kind:'uno',by:'a',at:Date.now()};
   const draw=()=>{refIndex=0;effects.length=0;runtime.default({game:gameView(g,'a',false),dm:false,playerId:'a',members,disabled:false,send:()=>{}});effects.forEach(fn=>fn());};
