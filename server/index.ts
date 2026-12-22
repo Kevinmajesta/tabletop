@@ -2689,7 +2689,17 @@ io.on("connection", (socket) => {
             return;
           }
         }
-        if (action.type === "declare" && game.kind !== "poster") {
+        if (game.kind === "unoclassic") {
+          if (action.type === "uno:start" && (
+            !socket.data.isDM ||
+            !Array.isArray(action.players) ||
+            !action.players.every((id) => typeof id === "string" && Object.hasOwn(room.members, id))
+          )) {
+            respond({ error: "DM harus memilih peserta dari anggota party." });
+            return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+        } else if (action.type === "declare" && game.kind !== "poster") {
           if (!socket.data.isDM) {
             respond({ error: "Hanya GM boleh deklarasikan permainan." });
             return;

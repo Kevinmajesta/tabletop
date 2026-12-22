@@ -29,6 +29,9 @@ import Shift from './Shift';
 import Jigsaw from './Jigsaw';
 import Quiz from './Quiz';
 import Lich from './Lich';
+import { deferredMinigame } from './deferred-minigame';
+
+const UnoClassic = deferredMinigame(() => import('./UnoClassic'));
 
 export const gameNames = Object.fromEntries(Object.entries(gameCatalog).map(([kind, entry]) => [kind, entry.name]));
 const choices: Record<string, string> = { rock: 'Batu', paper: 'Kertas', scissors: 'Gunting' };
@@ -41,7 +44,7 @@ function DrawingBoard({ strokes = [], enabled, send }: { strokes?: number[][][];
   </svg>;
 }
 // Aksi cepat yang dikirim tanpa menunggu jawaban aksi sebelumnya (lihat send).
-const liveAction = /^(jigsaw:|crossword:(letter|answer)$|coop:crossword$|score:(set|restore)$|runes:draft$|alch:draft$|lock:draft$|potion:place$|compass:(step|undo)$|shift:(walk|pull)$)/;
+const liveAction = /^(jigsaw:|crossword:(letter|answer)$|coop:crossword$|score:(set|restore)$|runes:draft$|alch:draft$|lock:draft$|potion:place$|compass:(step|undo)$|shift:(walk|pull)$|uno:(call|catch)$)/;
 
 function AudioTestPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -109,6 +112,10 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
   const game = games.find(game => game.tokenId === openToken);
   const [areaKind, setAreaKind] = useState<GameKind>('audiotest');
   const [areaShape, setAreaShape] = useState<MinigameAreaShape>('ellipse');
+  const hasUno = games.some(item => item.kind === 'unoclassic');
+  useEffect(() => {
+    if (hasUno) void UnoClassic.preload().catch(() => {});
+  }, [hasUno]);
   useEffect(() => {
     if (!connected) { seenDeclarations.current.clear(); return; }
     const next = games.find(item => item.declaration && item.declaration !== seenDeclarations.current.get(item.tokenId));
@@ -182,7 +189,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
           <div className="minigame-token-list">{games.map(item => {
             const isArea = areaTools?.tokens.some(token => token.id === item.tokenId);
             return <div className={areaTools ? 'minigame-list-with-area' : undefined} key={item.tokenId}>
-              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' ? ` · ronde ${item.round}` : ''}</button>
+              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' && item.kind !== 'unoclassic' ? ` · ronde ${item.round}` : ''}</button>
               {areaTools && <button type="button" disabled={disabled} title={isArea ? 'Gambar ulang dengan bentuk terpilih' : 'Ubah token menjadi area klik'} onClick={() => drawArea(item.kind, item.tokenId)}>{isArea ? 'Gambar ulang' : 'Jadikan area'}</button>}
               <button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} disabled={disabled} onClick={() => remove(item)}>Hapus</button>
             </div>;
@@ -207,7 +214,13 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
       <header><h2 id="minigame-title">Poster</h2><button type="button" onClick={onClose}>Tutup</button></header>
       <Poster key={game.tokenId} tokenId={game.tokenId} images={game.posterImages ?? []} dm={dm} connected={connected} socket={socket} upload={uploadPuzzle} />
     </dialog>}
-    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
+    {game?.kind === 'unoclassic' && <dialog ref={dialog} className="minigame-dialog uno-dialog" onCancel={onClose} aria-labelledby="minigame-title">
+      <header><div><h2 id="minigame-title">UNO Classic · 7–0</h2><small>7–0 house rules</small></div><button type="button" onClick={onClose} aria-label="Close UNO table">×</button></header>
+      <UnoClassic key={game.tokenId} game={game} playerId={playerId} dm={dm} members={members} disabled={disabled} send={send}/>
+      {!connected && <p className="um-error" role="status">Disconnected. Your hand is saved. Reconnect to continue.</p>}
+      {error && <p className="um-error" role="alert">{error}</p>}
+    </dialog>}
+    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && game.kind !== 'unoclassic' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup permainan">Tutup</button></header>
       <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' || game.kind === 'falsescore' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
       {!connected && <p role="status">Koneksi terputus. Menunggu sambungan kembali.</p>}

@@ -34,6 +34,7 @@ export const gameKinds = [
   "shift",
   "jigsaw",
   "quiz",
+  "unoclassic",
   "lich",
 ] as const;
 export type GameKind = (typeof gameKinds)[number];
@@ -85,6 +86,7 @@ export const gameCatalog: Record<
   shift: { name: "Dungeon yang Berputar", mark: "⟲", mode: "party" },
   jigsaw: { name: "Puzzle Gambar (Jigsaw)", mark: "🧩", mode: "party" },
   quiz: { name: "Ujian Sang Sphinx (Kuis)", mark: "?", mode: "duel" },
+  unoclassic: { name: "UNO Classic · 7–0", mark: "7–0", mode: "party" },
   lich: { name: "Perjamuan Sang Lich", mark: "🍷", mode: "party" },
 };
 // Jumlah peserta tetap yang dipilih GM: 2 untuk duel, 1 untuk solo, 0 berarti semua pemain online (party).

@@ -8,9 +8,11 @@ import type { LibraryItem } from './library.js';
 import { newGame, type Game } from './minigames.js';
 import type { BoardToken, Scene } from './tabletop.js';
 import { mergeDiceCases, type DiceCaseMember } from './dice-case.js';
+import { reclaimUnoPlayer, removeUnoPlayer } from './uno-classic.js';
 
 type Owned = { ownerId: string };
-type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string> };
+type GameRefs = Pick<Game, 'players' | 'scores' | 'choices'> &
+  ({ uno?: undefined } | Pick<Game, 'uno' | 'phase' | 'round' | 'result'>);
 export type MemberRoom = {
   members: Record<string, { name: string; secret: string } & DiceCaseMember>;
   characters?: Owned[];
@@ -29,6 +31,7 @@ export function transferOwnership(room: MemberRoom, keepId: string, fromIds: str
   for (const character of room.characters || []) if (from.has(character.ownerId)) character.ownerId = keepId;
   for (const token of room.tokens || []) if (from.has(token.ownerId)) token.ownerId = keepId;
   for (const scene of room.scenes || []) for (const token of scene.tokens) if (from.has(token.ownerId)) token.ownerId = keepId;
+  for (const game of room.minigames ?? []) if (game.uno) reclaimUnoPlayer(game, keepId, [...from]);
 }
 
 export function mergeMembers(room: MemberRoom, keepId: string, fromIds: string[]) {
@@ -147,6 +150,10 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
   }
 
   if (room.minigames) room.minigames = room.minigames.filter(game => !removedTokens.has(game.tokenId)).map(game => {
+    if (game.kind === 'unoclassic') {
+      removeUnoPlayer(game, playerId);
+      return game;
+    }
     delete game.scores[playerId];
     delete game.choices[playerId];
     if (game.jigsaw) {
