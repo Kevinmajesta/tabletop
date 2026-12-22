@@ -1,5 +1,6 @@
 import express from "express";
 import multer from "multer";
+import { expandRangkaiKataBoard } from "./rangkai-kata.js";
 import { expireMahjongClaim, mahjongDeadline } from "./mahjong.js";
 import { createServer } from "node:http";
 import { randomBytes, randomUUID, randomInt } from "node:crypto";
@@ -224,6 +225,8 @@ try {
     room.minigames = (room.minigames || []).filter((game) =>
       gameKinds.includes(game.kind),
     );
+    for (const game of room.minigames)
+      if (game.kind === "rangkai-kata" && expandRangkaiKataBoard(game)) removedLegacyGames = true;
     // Puzzle jigsaw versi lama (berpapan) punya bentuk data berbeda: kembalikan ke menunggu supaya dimulai ulang.
     for (const game of room.minigames)
       if (game.kind === "jigsaw" && game.jigsaw && !game.jigsaw.config) {

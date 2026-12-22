@@ -1,5 +1,5 @@
 import { randomInt as secureRandom } from 'node:crypto';
-import { boardSize, evaluateMove, letterValues, rackSize, type Board, type Letter, type Placement, type Tile } from './rangkai-kata-board.js';
+import { boardSize, evaluateMove, expandLegacyCell, legacyBoardSize, letterValues, rackSize, type Board, type Letter, type Placement, type Tile } from './rangkai-kata-board.js';
 
 const seats = 4;
 const scorelessLimit = 8;
@@ -49,6 +49,21 @@ type Table = {
 
 function stateFor(game: Table): RangkaiState | undefined {
   if (game.rangkaiKata && 'bag' in game.rangkaiKata) return game.rangkaiKata;
+}
+
+export function expandRangkaiKataBoard(game: Table): boolean {
+  const state = stateFor(game);
+  if (state?.board.length !== legacyBoardSize ** 2) return false;
+  const board = Array<Letter | null>(boardSize ** 2).fill(null);
+  state.board.forEach((letter, cell) => { board[expandLegacyCell(cell)] = letter; });
+  state.board = board;
+  const expandPlacements = (placements: Placement[]) =>
+    placements.map(({ cell, tileId }) => ({ cell: expandLegacyCell(cell), tileId }));
+  if (state.review) state.review.placements = expandPlacements(state.review.placements);
+  if (state.rejected) state.rejected = expandPlacements(state.rejected);
+  for (const turn of state.history) turn.cells = turn.cells.map(expandLegacyCell);
+  state.version++;
+  return true;
 }
 
 export function rangkaiKataView(game: Table, playerId: string): RangkaiView | undefined {
@@ -203,6 +218,7 @@ export function rangkaiKataAction(
   if (game.players[seat] !== playerId) return 'Belum giliranmu.';
   let turn: Turn = { seat, kind: 'pass', points: 0, words: [], cells: [] };
   if (action.type === 'rangkai:play') {
+    if (action.boardSize !== boardSize) return 'Papan sudah diperbesar. Muat ulang halaman untuk mengajukan kata.';
     const placements = readPlacements(action.placements);
     if (!placements) return 'Penempatan huruf tidak valid.';
     const scored = evaluateMove(state.board, rack, placements);

@@ -2,17 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { transferOwnership } from '../dist-server/members.js';
 import { gameAction, gameView, newGame } from '../dist-server/minigames.js';
-import { boardSize, evaluateMove, startCell } from '../dist-server/rangkai-kata-board.js';
+import { expandRangkaiKataBoard } from '../dist-server/rangkai-kata.js';
+import { boardSize, cellBonus, evaluateMove, expandLegacyCell, legacyBoardSize, startCell } from '../dist-server/rangkai-kata-board.js';
 
 const players = ['a', 'b', 'c', 'd'];
-const cell = (row, col) => row * boardSize + col;
+const cell = (row, col) => expandLegacyCell(row * legacyBoardSize + col);
 const empty = () => Array(boardSize ** 2).fill(null);
 const tile = (id, letter) => ({ id, letter });
 const random = () => 0;
 
 function send(game, who, type, options = {}) {
   return gameAction(game, who, who === 'host', {
-    type: `rangkai:${type}`, round: game.round, version: game.rangkaiKata?.version, ...options,
+    type: `rangkai:${type}`, round: game.round, version: game.rangkaiKata?.version, boardSize, ...options,
   }, random);
 }
 
@@ -28,6 +29,9 @@ test('requires four players and projects only the requesting player’s rack', (
   assert.ok(send(lobby, 'host', 'start', { players: ['a', 'b', 'c', 'c'] }));
   const game = started();
   assert.deepEqual(game.rangkaiKata.racks.map(rack => rack.length), [8, 8, 8, 8]);
+  assert.equal(game.rangkaiKata.board.length, 529);
+  assert.equal(cellBonus(1 * boardSize + 1), 'word');
+  assert.equal(cellBonus((boardSize - 2) * boardSize + boardSize - 2), 'word');
   for (const [seat, player] of players.entries()) {
     const view = gameView(game, player, false).rangkaiKata;
     assert.deepEqual(view.ownRack, game.rangkaiKata.racks[seat]);
@@ -148,4 +152,34 @@ test('identity recovery keeps the seat, score, rack and DM review in progress', 
   assert.deepEqual(gameView(game, 'a', false).rangkaiKata.ownRack, []);
   assert.equal(send(game, 'host', 'judge', { accepted: true }), null);
   assert.equal(game.scores['new-a'], 20 + points);
+});
+
+test('expands a saved 13×13 game around the original center without losing its DM review', () => {
+  const game = started();
+  const oldCenter = 6 * legacyBoardSize + 6;
+  const state = game.rangkaiKata;
+  state.board = Array(legacyBoardSize ** 2).fill(null);
+  state.board[oldCenter] = 'A';
+  state.racks[0] = [tile(777, 'I')];
+  state.review = { placements: [{ cell: oldCenter + 1, tileId: 777 }], words: ['AI'], points: 2 };
+  state.rejected = [{ cell: oldCenter - 1, tileId: 777 }];
+  state.history = [{ seat: 1, kind: 'play', words: ['AA'], points: 2, cells: [oldCenter] }];
+  const snapshot = JSON.parse(JSON.stringify(game));
+
+  assert.equal(expandRangkaiKataBoard(snapshot), true);
+  assert.equal(expandRangkaiKataBoard(snapshot), false);
+  assert.equal(snapshot.rangkaiKata.board.length, 529);
+  assert.equal(snapshot.rangkaiKata.board[startCell], 'A');
+  assert.equal(snapshot.rangkaiKata.version, 1);
+  assert.deepEqual(snapshot.rangkaiKata.history[0].cells, [startCell]);
+  assert.deepEqual(gameView(snapshot, 'a', false).rangkaiKata.rejectedDraft, [{ cell: startCell - 1, tileId: 777 }]);
+  assert.deepEqual(gameView(snapshot, 'host', true).rangkaiKata.review.letters, [{ cell: startCell + 1, letter: 'I' }]);
+  assert.equal(send(snapshot, 'host', 'judge', { accepted: true }), null);
+  assert.equal(snapshot.rangkaiKata.board[startCell + 1], 'I');
+  assert.equal(snapshot.scores.a, 2);
+});
+
+test('an older client cannot submit cell coordinates after the board expands', () => {
+  const game = started();
+  assert.match(send(game, 'a', 'play', { boardSize: legacyBoardSize, placements: [] }), /Muat ulang/);
 });

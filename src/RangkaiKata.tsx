@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { Game } from '../server/minigames';
 import {
   boardSize, cellBonus, evaluateMove, letterValues, rackSize, startCell,
@@ -19,6 +19,9 @@ type Props = {
 };
 const seatColors = ['#316787', '#ad5933', '#46705a', '#755780'];
 const cells = Array.from({ length: boardSize ** 2 }, (_, cell) => cell);
+const zoomLevels = [1, 1.25, 1.6, 2, 2.5] as const;
+type BoardCamera = { zoomIndex: number; x: number; y: number };
+
 const number = new Intl.NumberFormat('id-ID');
 
 function TileFace({ letter, draft = false }: { letter: Letter; draft?: boolean }) {
@@ -36,7 +39,7 @@ function Lobby({ game, members, dm, disabled, send }: Props) {
         <TileFace key={index} letter={letter} />
       )}</div>
       <h3>Rangkai Kata</h3>
-      <p>Bentuk kata bahasa Indonesia di papan 13×13. DM menilai kata yang diajukan.</p>
+      <p>Bentuk kata bahasa Indonesia di papan {boardSize}×{boardSize}. DM menilai kata yang diajukan.</p>
     </section>
     {dm ? <fieldset>
       <legend>Pilih pemain · {players.length}/4</legend>
@@ -55,16 +58,24 @@ function Lobby({ game, members, dm, disabled, send }: Props) {
 export default function RangkaiKata(props: Props) {
   const view = props.game.rangkaiKata as RangkaiView | undefined;
   if (!view) return <Lobby {...props} />;
-  return <Match key={`${props.game.round}:${view.version}`} {...props} view={view} />;
+  return <MatchSession key={props.game.round} {...props} view={view} />;
 }
 
-function Match({ game, view, playerId, members, dm, disabled, focus, send }: Props & { view: RangkaiView }) {
+function MatchSession(props: Props & { view: RangkaiView }) {
+  const camera = useRef<BoardCamera>({ zoomIndex: 1, x: .5, y: .5 });
+  return <Match key={props.view.version} {...props} camera={camera.current} />;
+}
+
+function Match({ game, view, playerId, members, dm, disabled, focus, send, camera }: Props & { view: RangkaiView; camera: BoardCamera }) {
   const [draft, setDraft] = useState<Placement[]>(view.rejectedDraft ?? []);
   const [selected, setSelected] = useState<number | null>(null);
   const [order, setOrder] = useState(view.ownRack.map(tile => tile.id));
   const [exchange, setExchange] = useState<number[] | null>(null);
   const [activeCell, setActiveCell] = useState(startCell);
   const grid = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [zoomIndex, setZoomIndex] = useState(camera.zoomIndex);
+  const zoom = zoomLevels[zoomIndex];
   const myTurn = game.players[view.turn] === playerId && game.phase === 'open';
   const canEdit = myTurn && !view.review && !disabled;
   const rackById = new Map(view.ownRack.map(tile => [tile.id, tile.letter]));
@@ -78,8 +89,30 @@ function Match({ game, view, playerId, members, dm, disabled, focus, send }: Pro
     : view.review ? (dm ? 'Nilai kata' : 'Menunggu penilaian DM')
       : myTurn ? 'Giliranmu' : `Giliran ${name(view.turn)}`;
 
+  useLayoutEffect(() => {
+    const surface = viewport.current;
+    if (!surface) return;
+    surface.scrollLeft = camera.x * surface.scrollWidth - surface.clientWidth / 2;
+    surface.scrollTop = camera.y * surface.scrollHeight - surface.clientHeight / 2;
+  }, [camera, zoom, focus]);
+
+  function zoomTo(index: number) {
+    camera.zoomIndex = index;
+    setZoomIndex(index);
+  }
+
+  function goTo(cell: number) {
+    camera.x = (cell % boardSize + .5) / boardSize;
+    camera.y = (Math.floor(cell / boardSize) + .5) / boardSize;
+    const surface = viewport.current;
+    if (surface) surface.scrollTo({
+      left: camera.x * surface.scrollWidth - surface.clientWidth / 2,
+      top: camera.y * surface.scrollHeight - surface.clientHeight / 2,
+    });
+  }
+
   function act(type: string, extra: Record<string, unknown> = {}) {
-    send({ type: `rangkai:${type}`, round: game.round, version: view.version, ...extra });
+    send({ type: `rangkai:${type}`, round: game.round, version: view.version, boardSize, ...extra });
   }
 
   function place(cell: number, tileId: number | null) {
@@ -130,14 +163,27 @@ function Match({ game, view, playerId, members, dm, disabled, focus, send }: Pro
 
   return <div className={`rk-main${focus ? ' rk-focus' : ''}`}>
     <section className="rk-table" aria-label="Papan Rangkai Kata">
-      <div className="rk-grid" ref={grid} aria-label="Papan 13 kali 13">
+      <div className="rk-zoom-controls" aria-label="Navigasi papan">
+        <button type="button" aria-label="Perkecil papan" disabled={zoomIndex === 0} onClick={() => zoomTo(zoomIndex - 1)}>−</button>
+        <button type="button" aria-label="Perbesar papan" disabled={zoomIndex === zoomLevels.length - 1} onClick={() => zoomTo(zoomIndex + 1)}>+</button>
+        <button type="button" aria-pressed={zoomIndex === 0} onClick={() => zoomTo(zoomIndex === 0 ? 1 : 0)}>Lihat semua</button>
+        <button type="button" onClick={() => goTo(startCell)}>Ke tengah</button>
+      </div>
+      <div ref={viewport} className="rk-viewport" onScroll={event => {
+        const surface = event.currentTarget;
+        camera.x = (surface.scrollLeft + surface.clientWidth / 2) / surface.scrollWidth;
+        camera.y = (surface.scrollTop + surface.clientHeight / 2) / surface.scrollHeight;
+      }}>
+      <div className="rk-grid" ref={grid} aria-label={`Papan ${boardSize} kali ${boardSize}`}
+        style={{ '--rk-board-size': boardSize, '--rk-zoom': zoom } as CSSProperties}>
         {cells.map(cell => {
           const locked = view.board[cell];
           const temporary = reviewByCell.get(cell) ?? draftByCell.get(cell);
           const letter = locked ?? temporary;
           const bonus = cellBonus(cell);
           const usable = canEdit && !exchange && !locked && (selected !== null || draftByCell.has(cell));
-          const pos = `${String.fromCharCode(65 + Math.floor(cell / boardSize))}${cell % boardSize + 1}`;
+          const row = Math.floor(cell / boardSize);
+          const pos = `${String.fromCharCode(65 + row)}${cell % boardSize + 1}`;
           const label = letter ? `${pos}, ${letter}${temporary ? ', huruf yang disusun' : ''}`
             : `${pos}, ${bonus === 'letter' ? 'bonus huruf 2' : bonus === 'word' ? 'bonus kata 3' : cell === startCell ? 'mulai' : 'kosong'}`;
           return <button key={cell} type="button" className={`rk-cell${latest?.cells.includes(cell) ? ' rk-last-cell' : ''}`}
@@ -160,6 +206,7 @@ function Match({ game, view, playerId, members, dm, disabled, focus, send }: Pro
                 : cell === startCell && <span className="rk-start">Mulai</span>}
           </button>;
         })}
+      </div>
       </div>
       <div className="rk-legend"><span><i />+2 nilai huruf</span><span><i />+3 nilai kata</span><span><i />Huruf yang diajukan</span></div>
       {!focus && rack}

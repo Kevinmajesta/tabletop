@@ -1,4 +1,5 @@
-export const boardSize = 13;
+export const boardSize = 23;
+export const legacyBoardSize = 13;
 export const rackSize = 8;
 export const startCell = Math.floor(boardSize * boardSize / 2);
 
@@ -15,14 +16,31 @@ export type WordScore = { word: string; cells: number[]; letters: number; letter
 type Evaluation = { error: string } | { words: WordScore[]; points: number };
 
 const toCell = (row: number, col: number) => row * boardSize + col;
+const legacyInset = (boardSize - legacyBoardSize) / 2;
+
+export function expandLegacyCell(cell: number) {
+  return toCell(Math.floor(cell / legacyBoardSize) + legacyInset, cell % legacyBoardSize + legacyInset);
+}
+
+const formerCell = (row: number, col: number) => expandLegacyCell(row * legacyBoardSize + col);
+
+function reflectedCells(positions: [number, number][]) {
+  return positions.flatMap(([row, col]) => [
+    toCell(row, col), toCell(boardSize - 1 - row, col),
+    toCell(row, boardSize - 1 - col), toCell(boardSize - 1 - row, boardSize - 1 - col),
+  ]);
+}
+
 const wordBonuses = new Set([
-  toCell(0, 2), toCell(0, 10), toCell(2, 0), toCell(2, 12), toCell(4, 4), toCell(4, 8),
-  toCell(8, 2), toCell(8, 8), toCell(9, 10), toCell(10, 0), toCell(10, 12), toCell(12, 2), toCell(12, 10),
+  formerCell(0, 2), formerCell(0, 10), formerCell(2, 0), formerCell(2, 12), formerCell(4, 4), formerCell(4, 8),
+  formerCell(8, 2), formerCell(8, 8), formerCell(9, 10), formerCell(10, 0), formerCell(10, 12), formerCell(12, 2), formerCell(12, 10),
+  ...reflectedCells([[1, 1], [2, 8], [4, 4], [8, 2]]),
 ]);
 const letterBonuses = new Set([
-  toCell(1, 5), toCell(1, 7), toCell(2, 3), toCell(2, 9), toCell(3, 2), toCell(3, 10), toCell(5, 1),
-  toCell(5, 11), toCell(6, 3), toCell(6, 9), toCell(7, 1), toCell(7, 11), toCell(9, 2),
-  toCell(10, 3), toCell(10, 9), toCell(11, 5), toCell(11, 7),
+  formerCell(1, 5), formerCell(1, 7), formerCell(2, 3), formerCell(2, 9), formerCell(3, 2), formerCell(3, 10),
+  formerCell(5, 1), formerCell(5, 11), formerCell(6, 3), formerCell(6, 9), formerCell(7, 1), formerCell(7, 11),
+  formerCell(9, 2), formerCell(10, 3), formerCell(10, 9), formerCell(11, 5), formerCell(11, 7),
+  ...reflectedCells([[1, 5], [2, 3], [3, 10], [4, 7], [5, 2], [6, 4], [10, 3]]),
 ]);
 
 export function cellBonus(cell: number): 'letter' | 'word' | null {
