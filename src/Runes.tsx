@@ -5,7 +5,6 @@ import type { Game } from '../server/minigames';
 import type { RuneView } from '../server/runes';
 import { runeExamples, runeKeys, runeTasks } from '../server/runes-data';
 import './alchemy.css';
-import './potion.css';
 import './runes.css';
 
 export default function Runes({ game, disabled, send, playerId, name, dm }: { game: Game; disabled: boolean; send: (action: Record<string, unknown>) => void; playerId: string; name: (id: string) => string; dm: boolean }) {
@@ -33,7 +32,7 @@ export default function Runes({ game, disabled, send, playerId, name, dm }: { ga
       })}
     </div>
 
-    {!done && last && !last.ok && last.task === t.task && <div className="pt-fail rn-fail" role="status" key={t.misses}>
+    {!done && last && !last.ok && last.task === t.task && <div className="al-fail rn-fail" role="status" key={t.misses}>
       Rune <span className="rn-glyph">{last.text}</span> meredup. Pillar tidak bergeming.
     </div>}
 

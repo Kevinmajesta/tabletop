@@ -40,7 +40,7 @@ export default function Compass({ game, disabled, send, playerId, name, dm }: { 
       <Sparkles size={18} />
       <div><div className="al-phrase pt-phrase">Jalur ditemukan</div><p>{t.reward}</p></div>
     </div>}
-    {!t.solved && last && !last.ok && <div className="pt-fail" role="status" key={t.tries}>
+    {!t.solved && last && !last.ok && <div className="al-fail" role="status" key={t.tries}>
       Jalur ke-{t.tries} ({last.steps} langkah) ditolak: cahayanya padam di tengah jalan. Ada langkah yang tidak sesuai kompas.
     </div>}
 

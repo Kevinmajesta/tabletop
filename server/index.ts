@@ -2711,7 +2711,17 @@ io.on("connection", (socket) => {
             return;
           }
         }
-        if (game.kind === "mahjong") {
+        if (game.kind === "rangkai-kata") {
+          if (action.type === "rangkai:start" && (
+            !socket.data.isDM ||
+            !Array.isArray(action.players) ||
+            !action.players.every((id) => typeof id === "string" && Object.hasOwn(room.members, id))
+          )) {
+            respond({ error: "DM harus memilih empat anggota party." });
+            return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+        } else if (game.kind === "mahjong") {
           if (action.type === "mahjong:start" && (
             !socket.data.isDM ||
             !Array.isArray(action.players) ||

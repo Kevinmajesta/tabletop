@@ -15,6 +15,7 @@ import { newRunes, runesAction, runesView, type RuneState } from './runes.js';
 import { newJigsaw, jigsawAction, jigsawView, defaultConfig, type JigsawState } from './jigsaw.js';
 import type { JigsawConfig } from './jigsaw-data.js';
 import { newUno, unoAction, unoView, type UnoState, type UnoView } from './uno-classic.js';
+import { rangkaiKataAction, rangkaiKataView, type RangkaiState, type RangkaiView } from './rangkai-kata.js';
 import { mahjongAction, mahjongView, type MahjongState, type MahjongView } from './mahjong.js';
 const boardSize = (kind: GameKind) => kind === 'connectfour' ? 42 : 9;
 type CipherLayer = { title: string; cipher: string; clue: string; method: string; answer?: string };
@@ -52,6 +53,7 @@ function chainCipherLayers() {
 export type Game = {
   uno?: UnoState | UnoView;
   mahjong?: MahjongState | MahjongView;
+  rangkaiKata?: RangkaiState | RangkaiView;
   coop?: CoopState; ritual?: RitualState | RitualView; lich?: LichState | LichView; lichHolders?: number[]; tavern?: TavernState; alchemy?: AlchemyState; compass?: CompassState; runes?: RuneState; jigsaw?: JigsawState; jigsawSetup?: JigsawConfig; quiz?: QuizState;
   tokenId: string; kind: GameKind; round: number; phase: 'waiting' | 'open' | 'finished';
   posterImages?: string[];
@@ -79,6 +81,7 @@ export function closeMemoryMismatch(game: Game, now = Date.now()) {
 }
 export function gameView(game: Game, playerId: string, dm: boolean): Game {
   if (game.kind === 'mahjong') return { ...game, mahjong: mahjongView(game, playerId) };
+  if (game.kind === 'rangkai-kata') return { ...game, rangkaiKata: rangkaiKataView(game, playerId) };
   if (game.kind === 'unoclassic') return { ...game, uno: unoView(game, playerId) };
   const { coop, answer, memoryBoard, memoryOpen, cipherLayers: layers, crosswordEntries: entries, wordSearch, scorePuzzle, seatingSolution, ...view } = game;
   if (game.kind === 'cooprooms') return { ...view, coop: coopView(game, playerId, dm) };
@@ -108,6 +111,7 @@ export function gameView(game: Game, playerId: string, dm: boolean): Game {
 }
 export function declareGame(game: Game, participants: string[]): string | null {
   if (game.kind === 'mahjong') return 'Pilih peserta dari lobby Mahjong.';
+  if (game.kind === 'rangkai-kata') return 'Pilih peserta dari lobby Rangkai Kata.';
   if (game.kind === 'unoclassic') return 'Pilih peserta dari lobby UNO.';
   if (game.phase !== 'waiting') return 'Reset ronde sebelum deklarasi berikutnya.';
   const fixed = fixedPlayers(game.kind);
@@ -131,6 +135,7 @@ export function isPosterUpload(url: unknown): url is string {
 
 export function gameAction(game: Game, playerId: string, dm: boolean, action: Record<string, unknown>, randomInt?: (max: number) => number): string | null {
   if (game.kind === 'mahjong') return mahjongAction(game, playerId, dm, action);
+  if (game.kind === 'rangkai-kata') return rangkaiKataAction(game, playerId, dm, action, randomInt);
   if (game.kind === 'unoclassic') return unoAction(game, playerId, dm, action, randomInt);
   if (game.kind === 'poster') {
     if (!dm) return 'Hanya DM boleh mengatur foto poster.';

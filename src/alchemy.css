@@ -144,3 +144,7 @@
 .al-tries { flex: none; display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 2px; padding: 0 6px; }
 .al-tries small { font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #a99c84; }
 .al-tries strong { font-family: Georgia, "Times New Roman", serif; font-size: 28px; font-weight: 400; color: #e3cf9f; font-variant-numeric: tabular-nums lining-nums; }
+
+.al-fail { padding: 10px 14px; border: 1px solid #b0544a; border-radius: 8px; background: #2a1310; color: #f6c3b6; font-size: 13.5px; animation: al-shake .4s ease both; }
+@keyframes al-shake { 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: reduce) { .al-fail { animation: none; } }
