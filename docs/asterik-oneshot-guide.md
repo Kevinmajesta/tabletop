@@ -126,7 +126,7 @@ Bullywug sudah pergi ke rawa. Menara hanya berisi party dan Dalot yang mencatat.
 | 4 | Ruangan | … | Rawa terlalu sunyi |
 | 5 | Ruangan | … + **kotak batu terbuka** | Twist |
 
-Minigame yang sudah siap di aplikasi dan cocok untuk menara: **Altar Rune** (Sudoku di peta), **Lantai Jebakan** (minesweeper bunga), **Dua Ruangan** (kursi & sandi Morse), **Perjamuan Sang Lich** (piala beracun), **Segel** (alkemis), **Ruang Cermin Cahaya**, **Kode Peti**.
+Minigame yang sudah siap di aplikasi dan cocok untuk menara: **Altar Rune** (Sudoku di peta), **Lantai Jebakan** (minesweeper bunga), **Dua Ruangan** (kursi & sandi Morse), **Perjamuan Sang Lich** (piala beracun), **Segel** (alkemis).
 
 ---
 

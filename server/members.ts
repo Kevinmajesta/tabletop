@@ -8,11 +8,12 @@ import type { LibraryItem } from './library.js';
 import { newGame, type Game } from './minigames.js';
 import type { BoardToken, Scene } from './tabletop.js';
 import { mergeDiceCases, type DiceCaseMember } from './dice-case.js';
+import { resetMahjong } from './mahjong.js';
 import { reclaimUnoPlayer, removeUnoPlayer } from './uno-classic.js';
 
 type Owned = { ownerId: string };
 type GameRefs = Pick<Game, 'players' | 'scores' | 'choices'> &
-  ({ uno?: undefined } | Pick<Game, 'uno' | 'phase' | 'round' | 'result'>);
+  ({ uno?: undefined; mahjong?: undefined } | Pick<Game, 'uno' | 'mahjong' | 'phase' | 'round' | 'result' | 'declaration'>);
 export type MemberRoom = {
   members: Record<string, { name: string; secret: string } & DiceCaseMember>;
   characters?: Owned[];
@@ -31,7 +32,14 @@ export function transferOwnership(room: MemberRoom, keepId: string, fromIds: str
   for (const character of room.characters || []) if (from.has(character.ownerId)) character.ownerId = keepId;
   for (const token of room.tokens || []) if (from.has(token.ownerId)) token.ownerId = keepId;
   for (const scene of room.scenes || []) for (const token of scene.tokens) if (from.has(token.ownerId)) token.ownerId = keepId;
-  for (const game of room.minigames ?? []) if (game.uno) reclaimUnoPlayer(game, keepId, [...from]);
+  for (const game of room.minigames ?? []) {
+    if (game.uno) reclaimUnoPlayer(game, keepId, [...from]);
+    if (game.mahjong && game.players.some(id => from.has(id))) {
+      const players = game.players.map(id => from.has(id) ? keepId : id);
+      if (new Set(players).size === 4) game.players = players;
+      else resetMahjong(game);
+    }
+  }
 }
 
 export function mergeMembers(room: MemberRoom, keepId: string, fromIds: string[]) {
@@ -150,6 +158,10 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
   }
 
   if (room.minigames) room.minigames = room.minigames.filter(game => !removedTokens.has(game.tokenId)).map(game => {
+    if (game.kind === 'mahjong' && game.players.includes(playerId)) {
+      resetMahjong(game);
+      return game;
+    }
     if (game.kind === 'unoclassic') {
       removeUnoPlayer(game, playerId);
       return game;

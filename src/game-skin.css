@@ -1,4 +1,4 @@
-/* Kulit bersama minigame: Lantai Ubin, Kode Peti, Timbangan Relik, Misteri Jam Dinding, Hitung Cepat.
+/* Kulit bersama minigame.
    Latar gelap hangat, judul serif, aksen kuningan. Setiap game menambah aksennya sendiri di file masing-masing. */
 .minigame-dialog:has(.mg-skin) {
   --mg-ink: #ece2cc;

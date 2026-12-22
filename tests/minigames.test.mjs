@@ -61,69 +61,6 @@ test('memory keeps a wrong pair visible for one second and blocks more flips', (
   assert.equal(game.scores.b, 1); assert.deepEqual(game.memoryOpen, []);
   assert.equal(game.board[0], 'b'); assert.equal(game.board[pair], 'b');
 });
-test('defuse bomb gives the expert rules while only the operator can input', () => {
-  const game = newGame('bombdefuse', 'bombdefuse');
-  assert.equal(declareGame(game, ['expert', 'operator']), null);
-  assert.equal(act(game, 'gm', 'start', {}, true, () => 0), null);
-  const expertView = gameView(game, 'expert', false);
-  const operatorView = gameView(game, 'operator', false);
-  const dmWires = gameView(game, 'gm', true).bombModules?.find(module => module.id === 'wires');
-  const operatorWires = operatorView.bombModules?.find(module => module.id === 'wires');
-  assert.equal(expertView.bombModules, undefined);
-  assert.equal(operatorWires?.clue, '🐦 · INDIKATOR GELAP');
-  assert.deepEqual(dmWires?.solution, ['red', 'blue', 'yellow']);
-  assert.equal(operatorWires?.solution, undefined);
-  assert.ok(act(game, 'expert', 'bomb:input', { module: 'wires', value: 'red' }));
-  assert.equal(act(game, 'operator', 'bomb:input', { module: 'wires', value: 'red' }), null);
-  assert.equal(act(game, 'operator', 'bomb:input', { module: 'wires', value: 'blue' }), null);
-  assert.equal(act(game, 'operator', 'bomb:input', { module: 'wires', value: 'yellow' }), null);
-  assert.equal(game.phase, 'open');
-});
-
-test('defuse bomb requires every expert-directed module', () => {
-  const game = newGame('bombmodules', 'bombdefuse');
-  declareGame(game, ['expert', 'operator']);
-  assert.equal(act(game, 'gm', 'start', {}, true, () => 0), null);
-  const expertView = gameView(game, 'expert', false);
-  const operatorView = gameView(game, 'operator', false);
-  const dmView = gameView(game, 'gm', true);
-  assert.deepEqual(game.bombModules?.map(module => module.id), ['wires', 'button', 'keypad', 'dial']);
-  assert.equal(expertView.bombModules, undefined);
-  assert.deepEqual(dmView.bombModules?.find(module => module.id === 'dial')?.solution, ['4', '1', '3', '2']);
-  assert.equal(operatorView.bombModules?.find(module => module.id === 'dial')?.solution, undefined);
-  assert.ok(operatorView.bombModules?.every(module => !('solution' in module)));
-  assert.deepEqual(dmView.bombModules?.find(module => module.id === 'keypad')?.solution, ['☾', '★', '☂', '♜']);
-  assert.ok(act(game, 'expert', 'bomb:input', { module: 'button', value: 'yellow' }));
-  for (const value of ['red', 'blue', 'yellow']) assert.equal(act(game, 'operator', 'bomb:input', { module: 'wires', value }), null);
-  assert.equal(act(game, 'operator', 'bomb:input', { module: 'button', value: 'yellow' }), null);
-  for (const value of ['☾', '★', '☂', '♜']) assert.equal(act(game, 'operator', 'bomb:input', { module: 'keypad', value }), null);
-  assert.equal(game.phase, 'open');
-  for (const value of ['4', '1', '3', '2']) assert.equal(act(game, 'operator', 'bomb:input', { module: 'dial', value }), null);
-  assert.equal(game.result, 'defused');
-});
-
-test('guess drawing runs three rounds and hides selected word from guesser', () => {
-  const game = newGame('drawing', 'drawing');
-  declareGame(game, ['drawer', 'guesser']);
-  assert.equal(act(game, 'gm', 'start', {}, true), null);
-  assert.deepEqual(gameView(game, 'drawer', false).drawingChoices, ['KUCING', 'GAJAH', 'KELINCI']);
-  assert.equal(gameView(game, 'guesser', false).drawingChoices, undefined);
-  assert.equal(act(game, 'drawer', 'drawing:choose', { word: 'KUCING' }), null);
-  assert.equal(gameView(game, 'guesser', false).drawingWord, undefined);
-  assert.equal(act(game, 'drawer', 'drawing:stroke', { points: [[0.1, 0.2], [0.8, 0.7]] }), null);
-  assert.equal(gameView(game, 'guesser', false).drawingStrokes.length, 1);
-  assert.ok(act(game, 'drawer', 'drawing:guess', { answer: 'KUCING' }));
-  assert.ok(act(game, 'guesser', 'drawing:guess', { answer: 'salah' }));
-  assert.equal(act(game, 'guesser', 'drawing:guess', { answer: 'kucing' }), null);
-  assert.equal(game.drawingRound, 1);
-  for (const answer of ['NASI', 'APEL']) {
-    assert.equal(act(game, 'drawer', 'drawing:choose', { word: answer }), null);
-    assert.equal(act(game, 'guesser', 'drawing:guess', { answer }), null);
-  }
-  assert.equal(game.phase, 'finished');
-  assert.equal(game.scores.guesser, 3);
-});
-
 test('Indonesian crossword needs no assignment and validates shared answers on server', () => {
   const game = newGame('crossword', 'crossword');
   assert.equal(act(game, 'gm', 'start', {}, true), null);

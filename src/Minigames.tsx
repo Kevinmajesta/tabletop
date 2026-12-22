@@ -9,42 +9,24 @@ import WordSearch from './WordSearch';
 import Poster from './Poster';
 import FalseScore from './FalseScore';
 import CoopPuzzle from './CoopPuzzle';
-import WallClock from './WallClock';
-import RelicScale from './RelicScale';
-import TornJournal from './TornJournal';
-import Cryptex from './Cryptex';
-import TileFloor from './TileFloor';
-import Whodunit from './Whodunit';
-import Lockpick from './Lockpick';
 import Ritual from './Ritual';
 import QuickMath from './QuickMath';
-import MirrorRoom from './MirrorRoom';
-import WireHack from './WireHack';
 import TavernBill from './TavernBill';
 import Alchemy from './Alchemy';
-import Potion from './Potion';
 import Compass from './Compass';
 import Runes from './Runes';
-import Shift from './Shift';
 import Jigsaw from './Jigsaw';
 import Quiz from './Quiz';
 import Lich from './Lich';
 import { deferredMinigame } from './deferred-minigame';
 
 const UnoClassic = deferredMinigame(() => import('./UnoClassic'));
+const Mahjong = deferredMinigame(() => import('./Mahjong'));
 
 export const gameNames = Object.fromEntries(Object.entries(gameCatalog).map(([kind, entry]) => [kind, entry.name]));
 const choices: Record<string, string> = { rock: 'Batu', paper: 'Kertas', scissors: 'Gunting' };
-function DrawingBoard({ strokes = [], enabled, send }: { strokes?: number[][][]; enabled: boolean; send: (action: Record<string, unknown>) => void }) {
-  const [current, setCurrent] = useState<number[][]>([]);
-  const point = (element: SVGSVGElement, x: number, y: number) => { const box = element.getBoundingClientRect(); return [Math.max(0, Math.min(1, (x - box.left) / box.width)), Math.max(0, Math.min(1, (y - box.top) / box.height))]; };
-  const finish = () => { if (current.length > 1) send({ type: 'drawing:stroke', points: current }); setCurrent([]); };
-  return <svg className="drawing-canvas" viewBox="0 0 100 70" aria-label="Kanvas gambar" onPointerDown={event => { if (!enabled) return; event.currentTarget.setPointerCapture(event.pointerId); setCurrent([point(event.currentTarget, event.clientX, event.clientY)]); }} onPointerMove={event => { if (!enabled || !event.currentTarget.hasPointerCapture(event.pointerId)) return; setCurrent(points => [...points.slice(-98), point(event.currentTarget, event.clientX, event.clientY)]); }} onPointerUp={finish} onPointerCancel={() => setCurrent([])}>
-    {[...strokes, current].filter(points => points.length > 1).map((points, index) => <polyline key={index} points={points.map(([x, y]) => `${x * 100},${y * 70}`).join(' ')} />)}
-  </svg>;
-}
 // Aksi cepat yang dikirim tanpa menunggu jawaban aksi sebelumnya (lihat send).
-const liveAction = /^(jigsaw:|crossword:(letter|answer)$|coop:crossword$|score:(set|restore)$|runes:draft$|alch:draft$|lock:draft$|potion:place$|compass:(step|undo)$|shift:(walk|pull)$|uno:(call|catch)$)/;
+const liveAction = /^(jigsaw:|crossword:(letter|answer)$|coop:crossword$|score:(set|restore)$|runes:draft$|alch:draft$|compass:(step|undo)$|uno:(call|catch)$)/;
 
 function AudioTestPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -112,13 +94,18 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
   const game = games.find(game => game.tokenId === openToken);
   const [areaKind, setAreaKind] = useState<GameKind>('audiotest');
   const [areaShape, setAreaShape] = useState<MinigameAreaShape>('ellipse');
+  const hasMahjong = games.some(item => item.kind === 'mahjong');
+  useEffect(() => {
+    if (hasMahjong) void Mahjong.preload().catch(() => {});
+  }, [hasMahjong]);
   const hasUno = games.some(item => item.kind === 'unoclassic');
   useEffect(() => {
     if (hasUno) void UnoClassic.preload().catch(() => {});
   }, [hasUno]);
   useEffect(() => {
     if (!connected) { seenDeclarations.current.clear(); return; }
-    const next = games.find(item => item.declaration && item.declaration !== seenDeclarations.current.get(item.tokenId));
+    const next = games.find(item => item.declaration && item.declaration !== seenDeclarations.current.get(item.tokenId) &&
+      (item.kind !== 'mahjong' || dm || item.players.includes(playerId)));
     for (const item of games) if (item.declaration) seenDeclarations.current.set(item.tokenId, item.declaration);
     if (next) onOpen(next.tokenId);
   }, [games, connected, dm, playerId, onOpen]);
@@ -130,7 +117,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
     currentDialog?.showModal();
     return () => { currentDialog?.close(); previous?.focus(); };
   }, [game?.tokenId]);
-  useEffect(() => { setResponse(''); setError(''); }, [game?.tokenId, game?.round, game?.phase, game?.turn, game?.cipherStage, game?.drawingRound]);
+  useEffect(() => { setResponse(''); setError(''); }, [game?.tokenId, game?.round, game?.phase, game?.turn, game?.cipherStage]);
   function send(action: Record<string, unknown>) {
     if (!socket || !connected) return;
     // Aksi cepat beruntun (seret keping, ketik rune, langkah jalur) tidak boleh dibuang saat aksi sebelumnya
@@ -189,7 +176,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
           <div className="minigame-token-list">{games.map(item => {
             const isArea = areaTools?.tokens.some(token => token.id === item.tokenId);
             return <div className={areaTools ? 'minigame-list-with-area' : undefined} key={item.tokenId}>
-              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' && item.kind !== 'unoclassic' ? ` · ronde ${item.round}` : ''}</button>
+              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' && item.kind !== 'unoclassic' && item.kind !== 'mahjong' ? ` · ronde ${item.round}` : ''}</button>
               {areaTools && <button type="button" disabled={disabled} title={isArea ? 'Gambar ulang dengan bentuk terpilih' : 'Ubah token menjadi area klik'} onClick={() => drawArea(item.kind, item.tokenId)}>{isArea ? 'Gambar ulang' : 'Jadikan area'}</button>}
               <button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} disabled={disabled} onClick={() => remove(item)}>Hapus</button>
             </div>;
@@ -220,7 +207,29 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
       {!connected && <p className="um-error" role="status">Disconnected. Your hand is saved. Reconnect to continue.</p>}
       {error && <p className="um-error" role="alert">{error}</p>}
     </dialog>}
-    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && game.kind !== 'unoclassic' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
+    {game?.kind === 'mahjong' && <dialog ref={dialog} className="minigame-dialog mahjong-dialog" onCancel={onClose} aria-labelledby="minigame-title">
+      <header>
+        <h2 id="minigame-title">Mahjong</h2><small>Riichi · 4 pemain</small>
+        <details className="mj-rules">
+          <summary>Aturan</summary>
+          <section>
+            <p>Di giliranmu, satu ubin diambil otomatis. Pilih ubin untuk dibuang. Untuk menang, tangan harus lengkap dan punya minimal satu yaku. Dora menambah nilai, tetapi bukan yaku.</p>
+            <p>Pakai Chi untuk urutan dari buangan pemain sebelumnya, Pon untuk tiga ubin sama, dan Kan untuk empat. Ron menang dari buangan lawan. Tsumo menang dari ubin yang kamu ambil. Jendela klaim berlangsung hingga 15 detik.</p>
+            <p>Riichi tersedia saat tangan tertutup dan tinggal menunggu satu ubin. Pilih ubin untuk dibuang dan pasang 1.000 poin. Furiten membatasi Ron.</p>
+            <a href="https://mahjong-europe.org/portal/images/docs/Riichi-rules-2025-EN.pdf" target="_blank" rel="noreferrer">Panduan Riichi</a>
+          </section>
+        </details>
+        {dm && game.phase !== 'waiting' && <button type="button" disabled={disabled} onClick={() => {
+          if (game.phase === 'finished' || confirm('Akhiri pertandingan dan kembali ke lobby?'))
+            send({ type: 'mahjong:reset', round: game.round });
+        }}>Lobby</button>}
+        <button type="button" onClick={onClose} aria-label="Tutup meja Mahjong">×</button>
+      </header>
+      {!connected && <p className="mj-notice" role="status">Koneksi terputus. Sambungkan kembali untuk melanjutkan.</p>}
+      {error && <p className="mj-notice" role="alert">{error}</p>}
+      <Mahjong key={game.tokenId} game={game} playerId={playerId} members={members} dm={dm} disabled={disabled} send={send} />
+    </dialog>}
+    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && game.kind !== 'unoclassic' && game.kind !== 'mahjong' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup permainan">Tutup</button></header>
       <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' || game.kind === 'falsescore' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
       {!connected && <p role="status">Koneksi terputus. Menunggu sambungan kembali.</p>}
@@ -234,39 +243,16 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
         </fieldset>}
         {dm && <button disabled={disabled || (!openParty && game.players.length < (gameCatalog[game.kind].mode === 'duel' ? 2 : 1))} onClick={() => send({ type: 'start' })}>Mulai ronde</button>}
       </div>}
-      {game.kind === 'journal' && <TornJournal key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
-      {game.kind === 'whodunit' && <Whodunit key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
-      {game.kind === 'tilefloor' && game.players.length === 2 && <TileFloor key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
-      {game.kind === 'wirehack' && <WireHack key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
       {game.kind === 'jigsaw' && <Jigsaw key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} upload={uploadPuzzle} socket={socket} />}
       {game.kind === 'runes' && <Runes key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
       {game.kind === 'quiz' && <Quiz key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
-      {game.kind === 'shift' && <Shift key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
       {game.kind === 'compass' && <Compass key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
-      {game.kind === 'potion' && <Potion key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
       {game.kind === 'alchemy' && <Alchemy key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
       {game.kind === 'tavern' && <TavernBill key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
-      {game.kind === 'mirrors' && <MirrorRoom key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} />}
       {game.kind === 'lich' && <Lich key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} members={members} />}
       {game.kind === 'ritual' && <Ritual key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} name={name} dm={dm} />}
-      {game.kind === 'lockpick' && <Lockpick key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
-      {game.kind === 'cryptex' && <Cryptex key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} dm={dm} />}
-      {game.kind === 'relicscale' && <RelicScale key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
-      {game.kind === 'wallclock' && <WallClock key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
       {game.kind === 'cooprooms' && <CoopPuzzle game={game} disabled={disabled} error={error} send={send} dm={dm} members={members} socket={socket} />}
       {game.kind === 'quickmath' && <QuickMath key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} dm={dm} name={name} />}
-      {game.kind === 'drawing' && <>
-        <p>Player 1 menggambar. Player 2 menebak. Tiga ronde: hewan, makanan, lalu buah.</p>
-        {game.phase !== 'waiting' && <><p>Ronde {Math.min((game.drawingRound || 0) + 1, 3)} dari 3</p>
-          {playerId === game.players[0] && !game.drawingWord && <div className="minigame-actions">{game.drawingChoices?.map(word => <button key={word} disabled={disabled} onClick={() => send({ type: 'drawing:choose', word })}>{word}</button>)}</div>}
-          {playerId === game.players[0] && game.drawingWord && <p>Kata untuk digambar: <strong>{game.drawingWord}</strong></p>}
-          {playerId === game.players[1] && !game.drawingStrokes?.length && <p>Menunggu gambar.</p>}
-          <DrawingBoard strokes={game.drawingStrokes} enabled={!disabled && game.phase === 'open' && playerId === game.players[0] && !!game.drawingWord} send={send} />
-          {playerId === game.players[0] && game.drawingWord && <button disabled={disabled} onClick={() => send({ type: 'drawing:clear' })}>Bersihkan kanvas</button>}
-          {playerId === game.players[1] && game.phase === 'open' && <form onSubmit={event => { event.preventDefault(); if (response.trim()) send({ type: 'drawing:guess', answer: response.trim() }); }}><label>Tebakan<input value={response} maxLength={40} disabled={disabled || !game.drawingStrokes?.length} onChange={event => setResponse(event.target.value)} /></label><button disabled={disabled || !response.trim() || !game.drawingStrokes?.length}>Tebak</button></form>}
-        </>}
-        {game.phase === 'finished' && <p role="status">Tiga ronde selesai. {name(game.players[1])} mendapat {game.scores[game.players[1]]} poin.</p>}
-      </>}
       {game.kind === 'wordsearch' && game.wordSearch && game.phase !== 'waiting' && (
         <WordSearch key={game.tokenId + ':' + game.round} puzzle={game.wordSearch} round={game.round}
           finished={game.phase === 'finished'} disabled={disabled} error={error} send={send} />
@@ -302,20 +288,6 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
         {game.phase === 'open' && <p role="status">{game.memoryCloseAt ? 'Tidak cocok. Kartu akan tertutup dalam 1 detik.' : `Giliran ${name(game.players[game.turn])}.`}</p>}
         {game.phase === 'finished' && <p role="status">{game.result === 'Seri.' ? 'Permainan Seri.' : `${name(game.result)} menang.`}</p>}
         {game.phase !== 'waiting' && <div className="memory-board">{game.memoryBoard?.map((card, i) => <button key={i} aria-label={`Kartu ${i + 1}`} disabled={disabled || !!game.memoryCloseAt || game.phase !== 'open' || game.players[game.turn] !== playerId || !!game.board[i] || (game.memoryOpen && game.memoryOpen.includes(i))} onClick={() => send({ type: 'flip', index: i })} className={game.board[i] ? 'memory-matched' : game.memoryOpen?.includes(i) ? 'memory-open' : ''}>{card || '?'}</button>)}</div>}
-      </>}
-      {game.kind === 'bombdefuse' && <>
-        <p>Player 1 adalah Expert dan membaca manual. Player 2 adalah Operator yang menekan perangkat. Selesaikan keempat modul tanpa salah input.</p>
-        {game.phase === 'open' && playerId === game.players[0] && !dm
-          ? <aside className="bomb-sheet"><strong>EXPERT MANUAL</strong><a href="/manual/bomb-defusal-manual.pdf" target="_blank" rel="noreferrer">Buka manual PDF</a><small>Fokus pada manual, lalu arahkan Operator.</small></aside>
-          : game.phase === 'open' && <div className="bomb-game">
-            {dm && <aside className="bomb-sheet"><strong>EXPERT MANUAL</strong><a href="/manual/bomb-defusal-manual.pdf" target="_blank" rel="noreferrer">Buka manual PDF</a></aside>}
-            <div className="bomb-device" aria-label="Bom dengan modul kabel, tombol, dan simbol">
-              <div className="bomb-display">{game.bombModules?.filter(module => module.progress.length === module.solution?.length).length || 0}/{game.bombModules?.length || 4}</div>
-              <div className="bomb-modules">{game.bombModules?.map(module => <section className="bomb-module" key={module.id}><b>{module.label}</b><small>{module.clue}</small><div className={module.id === 'wires' ? 'bomb-wires' : 'bomb-options'}>{module.options.map((value, index) => <button key={value} aria-label={module.id === 'wires' ? `Kabel ${'ABC'[index]}, warna ${value}` : value} className={`${module.id === 'wires' ? `bomb-wire wire-${value}` : 'bomb-option'} ${module.progress.includes(value) ? 'cut' : ''}`} disabled={disabled || playerId !== game.players[1] || module.progress.includes(value) || module.progress.length === module.solution?.length} onClick={() => send({ type: 'bomb:input', module: module.id, value })}><span>{module.id === 'wires' ? `${'ABC'[index]} · ${value}` : value}</span></button>)}</div></section>)}</div>
-            </div>
-          </div>}
-        {game.phase === 'open' && playerId === game.players[1] && <p role="status">Kamu Operator. Sebutkan clue pada perangkat dan ikuti instruksi Expert.</p>}
-        {game.phase === 'finished' && <p role="status">{game.result === 'defused' ? 'Bom berhasil dijinakkan! +1 poin untuk Operator.' : 'Boom! Ada input yang salah.'}</p>}
       </>}
       {game.kind === 'rps' && game.phase === 'open' && <div className="minigame-actions">{game.players.includes(playerId) && !game.choices[playerId] ? Object.entries(choices).map(([choice, label]) => <button key={choice} disabled={disabled} onClick={() => send({ type: 'choose', choice })}>{label}</button>) : <p>Menunggu pilihan peserta lain.</p>}</div>}
       {game.kind === 'rps' && game.phase === 'finished' && <><p>{game.result === 'Seri.' ? game.result : `${name(game.result)} menang, +1 poin.`}</p><ul>{game.players.map(id => <li key={id}>{name(id)}: {choices[game.choices[id]]}</li>)}</ul></>}

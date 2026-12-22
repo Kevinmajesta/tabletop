@@ -1,5 +1,6 @@
 import express from "express";
 import multer from "multer";
+import { expireMahjongClaim, mahjongDeadline } from "./mahjong.js";
 import { createServer } from "node:http";
 import { randomBytes, randomUUID, randomInt } from "node:crypto";
 import { Worker } from "node:worker_threads";
@@ -216,6 +217,9 @@ try {
         .filter((game) => !gameKinds.includes(game.kind))
         .map((game) => game.tokenId),
     );
+    for (const token of [...(room.tokens ?? []), ...(room.scenes ?? []).flatMap(scene => scene.tokens)])
+      if (token.minigame && !gameKinds.includes(token.minigame) && !migratedScores.has(token.id))
+        removed.add(token.id);
     if (removed.size) removedLegacyGames = true;
     room.minigames = (room.minigames || []).filter((game) =>
       gameKinds.includes(game.kind),
@@ -597,6 +601,24 @@ function broadcast(room: Room) {
       }
       sentStates.set(socket, structuredClone(next));
     }
+}
+const mahjongTimers = new WeakMap<Game, ReturnType<typeof setTimeout>>();
+function scheduleMahjongClaim(room: Room, game: Game) {
+  const existing = mahjongTimers.get(game);
+  if (existing) clearTimeout(existing);
+  mahjongTimers.delete(game);
+  const deadline = mahjongDeadline(game);
+  if (!deadline) return;
+  const timer = setTimeout(() => {
+    if (rooms[room.id] !== room || !room.minigames?.includes(game)) return;
+    if (expireMahjongClaim(game)) {
+      save();
+      broadcast(room);
+    }
+    scheduleMahjongClaim(room, game);
+  }, Math.max(0, deadline - Date.now()));
+  timer.unref();
+  mahjongTimers.set(game, timer);
 }
 const boardFlushes = new Map<string, ReturnType<typeof setTimeout>>();
 function flushBoardChanges(room: Room, delay = 100) {
@@ -2689,7 +2711,18 @@ io.on("connection", (socket) => {
             return;
           }
         }
-        if (game.kind === "unoclassic") {
+        if (game.kind === "mahjong") {
+          if (action.type === "mahjong:start" && (
+            !socket.data.isDM ||
+            !Array.isArray(action.players) ||
+            !action.players.every((id) => typeof id === "string" && Object.hasOwn(room.members, id))
+          )) {
+            respond({ error: "DM harus memilih empat anggota party." });
+            return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action);
+          if (!error) scheduleMahjongClaim(room, game);
+        } else if (game.kind === "unoclassic") {
           if (action.type === "uno:start" && (
             !socket.data.isDM ||
             !Array.isArray(action.players) ||
@@ -2744,7 +2777,7 @@ io.on("connection", (socket) => {
           } else {
             // Ritual membagi gulungan ke setiap peserta, jadi GM tidak ikut supaya tidak ada gulungan yang tak terbaca pemain.
             const party =
-              game.kind === "ritual" || game.kind === "mirrors" || game.kind === "lich"
+              game.kind === "ritual" || game.kind === "lich"
                 ? eligible.filter((id) => !gmIds.has(id))
                 : eligible;
             if (!party.length) {
@@ -4174,6 +4207,10 @@ app.use(
 const dist = path.join(root, "dist");
 app.use(express.static(dist));
 app.get("*", (_req, res) => res.sendFile(path.join(dist, "index.html")));
+for (const room of Object.values(rooms))
+  for (const game of room.minigames ?? [])
+    if (game.kind === "mahjong") scheduleMahjongClaim(room, game);
+
 const port = Number(process.env.PORT) || 3001;
 http.listen(port, "0.0.0.0", () =>
   console.log(`Meja Petualang berjalan di http://localhost:${port}`),
