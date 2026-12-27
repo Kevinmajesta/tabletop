@@ -18,6 +18,7 @@ export type SandiView = {
   cards: { word: string; revealed: CardColor | null; ownTarget?: true }[];
   teams: { color: TeamColor; guide: string; guesser: string; found: number }[];
   active: TeamColor;
+  goal: number;
   you: { team: TeamColor; role: Role } | null;
   clue: Clue | null;
   version: number;
@@ -43,7 +44,7 @@ const words = [
   'GARAM', 'BURUNG', 'TUNAS', 'PADANG', 'AWAN', 'LENTERA', 'BAHARI', 'KENDI',
   'GUA', 'SAWAH', 'ARANG', 'BADAI', 'PETA', 'BENANG', 'JEMBATAN', 'BINTANG',
   'OMBAK', 'KEMBANG', 'JEJAK', 'NASKAH', 'PADI', 'CINCIN', 'KABUT', 'BAMBU',
-  'KAPAS', 'LUMUT', 'BARA', 'KARANG', 'KUNANG', 'PERAHU', 'MERCUSUAR', 'TIRAI',
+  'KAPAS', 'LUMUT', 'BARA', 'KARANG', 'LILIN', 'PERAHU', 'MERCUSUAR', 'TIRAI',
   'TANDUK', 'PANCURAN', 'PINTU', 'ARCA', 'TEBING', 'LIMAU', 'CANGKIR', 'KUNCI',
   'CERMIN', 'TERAS', 'PASIR', 'RANTING', 'GENTING', 'GERABAH', 'JAMBU', 'KACA',
   'GULUNGAN', 'KANTONG', 'LAPANGAN', 'SUMUR', 'TANGGA', 'PAYUNG', 'JERAMI', 'EMBUN',
@@ -93,6 +94,7 @@ export function sandiReguView(game: Table, playerId: string): SandiView | undefi
       color, guide: game.players[index * 2], guesser: game.players[index * 2 + 1], found: found(state, color),
     })),
     active: state.active,
+    goal: targetCount,
     you,
     clue: state.clue,
     version: state.version,

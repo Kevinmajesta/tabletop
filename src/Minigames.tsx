@@ -23,6 +23,7 @@ import { deferredMinigame } from './deferred-minigame';
 const UnoClassic = deferredMinigame(() => import('./UnoClassic'));
 const Mahjong = deferredMinigame(() => import('./Mahjong'));
 const RangkaiKata = deferredMinigame(() => import('./RangkaiKata'));
+const SandiRegu = deferredMinigame(() => import('./SandiRegu'));
 
 export const gameNames = Object.fromEntries(Object.entries(gameCatalog).map(([kind, entry]) => [kind, entry.name]));
 const choices: Record<string, string> = { rock: 'Batu', paper: 'Kertas', scissors: 'Gunting' };
@@ -96,6 +97,10 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
   const [areaKind, setAreaKind] = useState<GameKind>('audiotest');
   const [areaShape, setAreaShape] = useState<MinigameAreaShape>('ellipse');
   const [rangkaiFocus, setRangkaiFocus] = useState(true);
+  const hasSandiRegu = games.some(item => item.kind === 'sandi-regu');
+  useEffect(() => {
+    if (hasSandiRegu) void SandiRegu.preload().catch(() => {});
+  }, [hasSandiRegu]);
   const hasRangkaiKata = games.some(item => item.kind === 'rangkai-kata');
   useEffect(() => {
     if (hasRangkaiKata) void RangkaiKata.preload().catch(() => {});
@@ -111,7 +116,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
   useEffect(() => {
     if (!connected) { seenDeclarations.current.clear(); return; }
     const next = games.find(item => item.declaration && item.declaration !== seenDeclarations.current.get(item.tokenId) &&
-      ((item.kind !== 'mahjong' && item.kind !== 'rangkai-kata') || dm || item.players.includes(playerId)));
+      ((item.kind !== 'mahjong' && item.kind !== 'rangkai-kata' && item.kind !== 'sandi-regu') || dm || item.players.includes(playerId)));
     for (const item of games) if (item.declaration) seenDeclarations.current.set(item.tokenId, item.declaration);
     if (next) onOpen(next.tokenId);
   }, [games, connected, dm, playerId, onOpen]);
@@ -182,7 +187,7 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
           <div className="minigame-token-list">{games.map(item => {
             const isArea = areaTools?.tokens.some(token => token.id === item.tokenId);
             return <div className={areaTools ? 'minigame-list-with-area' : undefined} key={item.tokenId}>
-              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' && item.kind !== 'unoclassic' && item.kind !== 'mahjong' && item.kind !== 'rangkai-kata' ? ` · ronde ${item.round}` : ''}</button>
+              <button onClick={() => onOpen(item.tokenId)}>{gameNames[item.kind]}{isArea ? ' · Area' : item.kind !== 'audiotest' && item.kind !== 'poster' && item.kind !== 'unoclassic' && item.kind !== 'mahjong' && item.kind !== 'rangkai-kata' && item.kind !== 'sandi-regu' ? ` · ronde ${item.round}` : ''}</button>
               {areaTools && <button type="button" disabled={disabled} title={isArea ? 'Gambar ulang dengan bentuk terpilih' : 'Ubah token menjadi area klik'} onClick={() => drawArea(item.kind, item.tokenId)}>{isArea ? 'Gambar ulang' : 'Jadikan area'}</button>}
               <button className="remove-action" aria-label={`Hapus ${gameNames[item.kind]} dari map`} disabled={disabled} onClick={() => remove(item)}>Hapus</button>
             </div>;
@@ -257,7 +262,28 @@ export default function Minigames({ games, socket, dm, playerId, members, connec
       {error && <p className="rk-notice" role="alert">{error}</p>}
       <RangkaiKata key={game.tokenId} game={game} playerId={playerId} members={members} dm={dm} disabled={disabled} focus={rangkaiFocus} send={send} />
     </dialog>}
-    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && game.kind !== 'unoclassic' && game.kind !== 'mahjong' && game.kind !== 'rangkai-kata' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
+    {game?.kind === 'sandi-regu' && <dialog ref={dialog} className="minigame-dialog sg-dialog" onCancel={onClose} aria-labelledby="minigame-title">
+      <header>
+        <h2 id="minigame-title">Sandi Regu</h2><small>Bahasa Indonesia · 2 lawan 2</small>
+        <details className="sg-rules">
+          <summary>Aturan</summary>
+          <section>
+            <p>Tim pertama yang menemukan enam targetnya menang. Pemandu hanya melihat target timnya sendiri.</p>
+            <p>Di awal giliran, Pemandu mengirim satu kata dan memilih 1 sampai 3 tebakan. Penebak membuka kartu satu per satu. Pemandu dilarang menyebut langsung kata yang masih tertutup.</p>
+            <p>Jika Penebak membuka target tim sendiri, ia bisa lanjut selama masih punya tebakan. Kartu netral atau target lawan mengakhiri giliran. Target lawan yang terbuka dihitung untuk lawan. Penebak boleh mengakhiri giliran lebih awal.</p>
+          </section>
+        </details>
+        {dm && game.phase !== 'waiting' && <button type="button" disabled={disabled} onClick={() => {
+          if (game.phase === 'finished' || confirm('Akhiri pertandingan dan kembali ke lobby?'))
+            send({ type: 'sandi:reset', round: game.round });
+        }}>Lobby</button>}
+        <button className="sg-close" type="button" onClick={onClose} aria-label="Tutup Sandi Regu">×</button>
+      </header>
+      {!connected && <p className="sg-notice" role="status">Koneksi terputus. Sambungkan kembali untuk melanjutkan.</p>}
+      {error && <p className="sg-notice" role="alert">{error}</p>}
+      <SandiRegu key={game.tokenId} game={game} playerId={playerId} members={members} dm={dm} disabled={disabled} send={send} />
+    </dialog>}
+    {game && game.kind !== 'audiotest' && game.kind !== 'poster' && game.kind !== 'unoclassic' && game.kind !== 'mahjong' && game.kind !== 'rangkai-kata' && game.kind !== 'sandi-regu' && <dialog ref={dialog} className={`minigame-dialog ${game.kind === 'cooprooms' ? 'coop-dialog' : game.kind === 'falsescore' ? 'score-dialog' : ''}`} onCancel={onClose} aria-labelledby="minigame-title">
       <header><h2 id="minigame-title">{gameNames[game.kind]}</h2><button onClick={onClose} aria-label="Tutup permainan">Tutup</button></header>
       <p>Ronde {game.round} · {({ waiting: game.kind === 'wordsearch' || game.kind === 'falsescore' ? 'Menunggu GM memulai' : 'Menunggu peserta', open: 'Ronde dibuka', finished: 'Ronde selesai' })[game.phase]}</p>
       {!connected && <p role="status">Koneksi terputus. Menunggu sambungan kembali.</p>}

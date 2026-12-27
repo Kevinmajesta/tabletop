@@ -24,6 +24,7 @@ export const gameKinds = [
   "unoclassic",
   "mahjong",
   "rangkai-kata",
+  "sandi-regu",
   "lich",
 ] as const;
 export type GameKind = (typeof gameKinds)[number];
@@ -60,6 +61,7 @@ export const gameCatalog: Record<
   quiz: { name: "Ujian Sang Sphinx (Kuis)", mark: "?", mode: "duel" },
   mahjong: { name: "Mahjong Riichi", mark: "東", mode: "party" },
   "rangkai-kata": { name: "Rangkai Kata", mark: "ABC", mode: "party" },
+  "sandi-regu": { name: "Sandi Regu", mark: "2v2", mode: "party" },
   unoclassic: { name: "UNO Classic · 7–0", mark: "7–0", mode: "party" },
   lich: { name: "Perjamuan Sang Lich", mark: "🍷", mode: "party" },
 };
