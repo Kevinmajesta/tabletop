@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Armchair, Check, DoorClosed, DoorOpen, Grid3x3, KeyRound, Play, ScrollText } from 'lucide-react';
 import type { Game } from '../server/minigames';
+import type { CoopLinkTarget } from '../server/minigame-links';
 import type { Socket } from 'socket.io-client';
 import Crossword from './Crossword';
 import WordSearch from './WordSearch';
@@ -9,6 +10,7 @@ import './coop.css';
 
 type Props = {
   game: Game;
+  links?: CoopLinkTarget[];
   socket: Socket | null;
   disabled: boolean;
   error: string;
@@ -26,7 +28,18 @@ function MorseAudio({ src }: { src: string }) {
   const active = useRef(false); // sedang dalam satu putaran penuh (dibaca event audio, jadi tidak boleh basi)
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('meja-coop-morse-volume') : null;
+      const value = saved === null ? 70 : Number(saved);
+      return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 70;
+    } catch { return 70; }
+  });
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (audio.current) audio.current.volume = volume / 100;
+    try { window.localStorage.setItem('meja-coop-morse-volume', String(volume)); } catch { /* Storage can be disabled. */ }
+  }, [volume]);
   // Dialog ditutup: hentikan rekaman tanpa memicu lanjut-otomatis di bawah.
   const closing = useRef(false);
   useEffect(() => { closing.current = false; return () => { closing.current = true; active.current = false; audio.current?.pause(); }; }, []);
@@ -35,6 +48,7 @@ function MorseAudio({ src }: { src: string }) {
     if (!a || playing) return;
     setError('');
     a.currentTime = 0;
+    a.volume = volume / 100;
     a.playbackRate = 1;
     active.current = true;
     setPlaying(true);
@@ -56,6 +70,15 @@ function MorseAudio({ src }: { src: string }) {
         <i style={{ width: duration ? `${(time / duration) * 100}%` : '0%' }} />
       </div>
       <small>{clock(time)} / {duration ? clock(duration) : '–:––'}</small>
+      <label className="coop-morse-volume">Volume
+        <input aria-label="Volume sandi Morse" type="range" min="0" max="100" step="1" value={volume}
+          onChange={event => {
+            const next = Number(event.currentTarget.value);
+            if (audio.current) audio.current.volume = next / 100;
+            setVolume(next);
+          }} />
+        <span>{volume}%</span>
+      </label>
       {error && <small role="alert">{error}</small>}
     </div>
   );
@@ -76,7 +99,39 @@ function readable(text: string): ReactNode {
   return parts.map((part, i) => (i % 2 === 1 ? <b key={i}>{part.toUpperCase()}</b> : <Fragment key={i}>{part}</Fragment>));
 }
 
-export default function CoopPuzzle({ game, socket, disabled, error, send, dm, members }: Props) {
+export default function CoopPuzzle(props: Props) {
+  return <>
+    {props.dm && <CoopSessionLinks key={props.game.tokenId} game={props.game} links={props.links || []} disabled={props.disabled} send={props.send} />}
+    <CoopPuzzleContent {...props} />
+  </>;
+}
+
+function CoopSessionLinks({ game, links, disabled, send }: Pick<Props, 'game' | 'disabled' | 'send'> & { links: CoopLinkTarget[] }) {
+  const [target, setTarget] = useState('');
+  const sessionId = game.sessionTokenId || game.tokenId;
+  const linked = (game.linkedTokenCount || 1) > 1;
+  const options = links.filter(link => link.sessionTokenId !== sessionId);
+  const waiting = game.phase === 'waiting';
+  return <details className="coop-session-links">
+    <summary>{linked ? `${game.linkedTokenCount} token · Satu sesi` : 'Hubungkan token · Khusus DM'}</summary>
+    <p>{linked ? 'Tim dan progres dibagikan ke semua token dalam sesi ini.' : 'Pilih token lain, termasuk di scene berbeda. Token ini akan memakai tim dan progres sesi tujuan.'}</p>
+    {!waiting && <p>Reset sesi terlebih dahulu untuk mengubah hubungan token.</p>}
+    {linked ? <button type="button" disabled={disabled || !waiting} onClick={() => {
+      if (confirm('Pisahkan token ini menjadi sesi baru? Token lainnya tetap terhubung.')) send({ type: 'coop:link', targetId: null });
+    }}>Pisahkan token ini</button> : <div>
+      <select aria-label="Sesi Dua Ruangan tujuan" value={target} disabled={disabled || !waiting} onChange={event => setTarget(event.target.value)}>
+        <option value="">Pilih token di scene…</option>
+        {options.map((link, index) => <option key={link.tokenId} value={link.tokenId}>{link.sceneName} · {link.name} · {index + 1}</option>)}
+      </select>
+      <button type="button" disabled={disabled || !waiting || !options.some(link => link.tokenId === target)} onClick={() => {
+        if (confirm('Hubungkan token ini? Tim dan progres sesi tujuan akan digunakan.')) send({ type: 'coop:link', targetId: target });
+      }}>Hubungkan</button>
+    </div>}
+    {!linked && !options.length && <p>Belum ada token Dua Ruangan lain di campaign ini.</p>}
+  </details>;
+}
+
+function CoopPuzzleContent({ game, socket, disabled, error, send, dm, members }: Props) {
   const coop = game.coop;
   const assigned = [coop?.teams[0]?.[0] || '', coop?.teams[0]?.[1] || '', coop?.teams[1]?.[0] || '', coop?.teams[1]?.[1] || ''];
   const assignmentKey = JSON.stringify(assigned);
@@ -93,7 +148,7 @@ export default function CoopPuzzle({ game, socket, disabled, error, send, dm, me
   const cipher = dm || coop?.room === 'cipher';
   const puzzle = coop?.wordSearch;
   const wordsOpen = chairs && panel === 'words' && !!puzzle;
-  const presence = useCoopWordPresence(socket, game.tokenId, game.round, wordsOpen && game.phase === 'open');
+  const presence = useCoopWordPresence(socket, game.tokenId, game.round, wordsOpen && game.phase === 'open', game.sessionTokenId);
   const memberName = (id: string) => members.find(member => member.id === id)?.name || 'Pemain';
   const teamNames = (index: number) => (coop?.teams[index] || []).map(memberName).join(' & ');
 

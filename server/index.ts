@@ -1,3 +1,4 @@
+import { linkedGameView, resolveMinigame, removeMinigameTokens, setCoopLink } from './minigame-links.js';
 import express from "express";
 import { mapTileStore } from "./map-tiles.js";
 import { migrateTriviaBoard, isTriviaAudio, isTriviaImage, readTriviaBank } from "./buzz-trivia.js";
@@ -522,16 +523,20 @@ function safeRoom(room: Room, playerId = "", dm = false, view?: string): SafeRoo
     tokens,
     messages: dm ? room.messages : room.messages.filter(message =>
       !message.whisperTo || message.authorId === playerId || message.whisperTo.id === playerId),
+    ...(dm ? { coopLinks: (room.scenes || []).flatMap(s => s.tokens.flatMap(token => {
+      const game = resolveMinigame(room.minigames || [], token.id);
+      return game?.kind === "cooprooms" ? [{ tokenId: token.id, sessionTokenId: game.tokenId, name: token.name, sceneName: s.name }] : [];
+    })) } : {}),
     minigames: (room.minigames || [])
       .filter(
         (game) =>
           gameKinds.includes(game.kind) &&
           (tokens.some((token) => token.id === game.tokenId) ||
-            (game.declaration &&
-              game.players.includes(playerId) &&
+            (resolveMinigame(room.minigames || [], game.tokenId)?.declaration &&
+              resolveMinigame(room.minigames || [], game.tokenId)?.players.includes(playerId) &&
               scene.tokens.some((token) => token.id === game.tokenId))),
       )
-      .map((game) => gameView(game, playerId, dm)),
+      .flatMap((game) => { const view = linkedGameView(room.minigames || [], game, playerId, dm); return view ? [view] : []; }),
     activeSceneId: scene.id,
     publishedSceneId: room.activeSceneId,
     pairedScene: paired ? { id: paired.id, name: paired.name, aspect: paired.grid.width / paired.grid.height } : null,
@@ -2276,9 +2281,9 @@ io.on("connection", (socket) => {
     if (pointer === null ? activeCoopPointer !== pointerKey : now - lastCoopPointer < 35) return;
 
     const scene = sceneFor(room, socket.data.isDM, socket.data.playerId, socket.data.viewSceneId);
-    const game = room.minigames?.find((item) => item.tokenId === tokenId && item.kind === "cooprooms");
+    const game = resolveMinigame(room.minigames || [], tokenId);
     const puzzle = game?.coop?.wordSearch;
-    if (!game || game.phase !== "open" || game.round !== round || !puzzle ||
+    if (!game || game.kind !== "cooprooms" || game.phase !== "open" || game.round !== round || !puzzle ||
       !scene.tokens.some((token) => token.id === tokenId)) return;
     const chairs = game.coop?.teams[0] || [];
     const playerId = socket.data.playerId;
@@ -2296,10 +2301,13 @@ io.on("connection", (socket) => {
     }
     activeCoopPointer = selection ? pointerKey : "";
     lastCoopPointer = now;
-    const message: CoopWordPeerPointer = { tokenId, round, playerId, name: member.name, pointer: selection };
+    const message: CoopWordPeerPointer = { tokenId: game.tokenId, round, playerId, name: member.name, pointer: selection };
+    const entrances = new Set((room.minigames || []).filter(entry => resolveMinigame(room.minigames || [], entry.tokenId) === game).map(entry => entry.tokenId));
     for (const peer of io.sockets.sockets.values()) {
       if (peer.data.roomId !== room.id || peer.data.playerId === playerId ||
-        (!peer.data.isDM && !chairs.includes(peer.data.playerId)) || !inScene(room, peer, scene)) continue;
+        (!peer.data.isDM && !chairs.includes(peer.data.playerId))) continue;
+      const peerScene = sceneFor(room, peer.data.isDM, peer.data.playerId, peer.data.viewSceneId);
+      if (!peerScene.tokens.some(token => entrances.has(token.id))) continue;
       if (selection) peer.volatile.emit("coop:word-pointer", message);
       else peer.emit("coop:word-pointer", message);
     }
@@ -2679,7 +2687,7 @@ io.on("connection", (socket) => {
         (room.minigames ??= []).push(newGame(id, kind));
       } else {
         const token = scene.tokens.find((token) => token.id === action.tokenId);
-        const game = room.minigames?.find((game) => game.tokenId === token?.id);
+        const game = resolveMinigame(room.minigames || [], token?.id || "");
         if (
           !token ||
           !game ||
@@ -2692,6 +2700,16 @@ io.on("connection", (socket) => {
         ) {
           respond({ error: "Token permainan tidak tersedia." });
           return;
+        }
+        if (action.type === "coop:link") {
+          if (!socket.data.isDM) { respond({ error: "Hanya DM bisa menghubungkan token." }); return; }
+          if (action.targetId !== null && !(room.scenes || []).some(s => s.tokens.some(t => t.id === action.targetId && t.minigame === "cooprooms"))) {
+            respond({ error: "Token tujuan sudah tidak tersedia." }); return;
+          }
+          const result = setCoopLink(room.minigames || [], token.id, action.targetId);
+          if (result.error) { respond({ error: result.error }); return; }
+          room.minigames = result.games!;
+          save(); broadcast(room); respond({ ok: true }); return;
         }
         let error: string | null;
         if (game.kind === "poster" && action.type === "poster:add" && (
@@ -3119,7 +3137,7 @@ io.on("connection", (socket) => {
       cancelCasino(game, room.characters ?? []);
       undoStates.delete(room.id);
     }
-    room.minigames = room.minigames?.filter((game) => game.tokenId !== id);
+    room.minigames = removeMinigameTokens(room.minigames || [], new Set([token.id]));
     scene.combat.ids = scene.combat.ids.filter((value) => value !== id);
     scene.combat.turn = Math.min(
       scene.combat.turn,

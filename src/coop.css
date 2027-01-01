@@ -1,5 +1,13 @@
 /* Dua Ruangan · Kursi & Sandi.
    Hijau tua dengan aksen kuningan. Ruang Kursi beraksen hangat, Ruang Sandi beraksen biru kehijauan. */
+.coop-session-links { margin: 12px 22px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.coop-session-links summary { cursor: pointer; color: var(--ink); }
+.coop-session-links p { color: var(--mute); font-size: 11px; line-height: 1.6; }
+.coop-session-links > div { display: flex; gap: 8px; align-items: center; }
+.coop-session-links select { flex: 1; min-width: 0; }
+.coop-morse-volume { grid-column: 1 / -1; display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 8px; color: var(--mute); font-size: 12px; }
+.coop-morse-volume input[type=range] { flex: 1; min-width: 90px; accent-color: var(--cipher); cursor: pointer; }
+.coop-morse-volume span { min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
 .minigame-dialog.coop-dialog {
   --ink: #e8e1cf;
   --mute: #9fb1a6;

@@ -1,3 +1,4 @@
+import { removeMinigameTokens } from './minigame-links.js';
 // Menggabungkan anggota ruang yang namanya sama.
 // Satu orang bisa masuk dengan identitas baru (browser lain, data browser terhapus, atau Reset Session).
 // Supaya daftar party tidak menumpuk, identitas lama yang sedang offline digabung ke identitas yang dipakai,
@@ -167,7 +168,7 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
     }
   }
 
-  if (room.minigames) room.minigames = room.minigames.filter(game => !removedTokens.has(game.tokenId)).map(game => {
+  if (room.minigames) room.minigames = removeMinigameTokens(room.minigames, removedTokens).map(game => {
     if (game.kind === 'unomercy' || game.kind === 'unoclassic') { removeUnoPlayer(game, playerId); return game; }
     if (game.kind === 'buzztrivia') { removeTriviaPlayer(game, playerId); return game; }
     delete game.scores[playerId];

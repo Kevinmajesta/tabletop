@@ -23,11 +23,27 @@
 .combat-round-number { display: inline-block; font-weight: inherit; animation: combat-round-pop .5s cubic-bezier(.3, 1.6, .5, 1) both; }
 @keyframes combat-round-pop { from { transform: scale(1.8); color: #fff2d7; } to { transform: none; } }
 
-/* Token yang sedang giliran.
-   Denyut lama menganimasikan filter drop-shadow setiap frame dan berat.
-   Penggantinya: bayangan statis, cahaya yang hanya berubah opacity, dan riak satu kali saat giliran tiba. */
-/* Penanda giliran: panah emas mengambang di atas token + cahaya hangat tipis */
-.map-canvas .map-token.combat-active { animation: none; filter: drop-shadow(0 0 5px #f3d49a99); z-index: 2; }
+/* Giliran aktif: empat segmen turquoise yang statis dan panah emas. */
+.map-canvas .map-token.combat-active { animation: none; filter: none; z-index: 2; }
+.map-canvas .map-token .token-turn-ring {
+  position: absolute;
+  left: -8%;
+  top: 50%;
+  width: 116%;
+  height: auto;
+  aspect-ratio: 1;
+  overflow: visible;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+  fill: none;
+  stroke-linecap: round;
+}
+.token-turn-ring-edge { stroke: #132824; stroke-width: 6; }
+.token-turn-ring-color { stroke: #78d5c4; stroke-width: 3.5; }
+.map-canvas .map-token.combat-active > span:not(.token-rotate-handle) {
+  top: calc(108% + 3px);
+}
 .map-canvas .map-token .token-turn-marker {
   position: absolute;
   left: 50%;

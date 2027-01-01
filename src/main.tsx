@@ -1,3 +1,4 @@
+import type { CoopLinkTarget } from '../server/minigame-links';
 import MapImage, { useMapImage, type MapImageHandle } from './MapImage';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -50,6 +51,7 @@ import DieIcon from "./DieIcon";
 import ChatMessages, { type Message } from "./ChatMessages";
 import RuleSearch from "./RuleSearch";
 import TokenVisionSettings from "./TokenVisionSettings";
+import TokenTurnRing from './TokenTurnRing';
 import AdjacentMap, { type AdjacentMapHandle } from "./AdjacentMap";
 import { adjacentMapLayout, boundMapPan, cameraTransform, readSurfaceCamera, type CanvasInput } from "./map-layout";
 import { tokenLayoutStyle } from "./token-layout";
@@ -161,6 +163,7 @@ type Room = {
   characters?: Character[];
   allyBuffs?: string[];
   minigames?: Game[];
+  coopLinks?: CoopLinkTarget[];
   members: { id: string; name: string; online: boolean; dm: boolean; status?: "afk" | "hand"; diceColor?: PlayerColor; diceNumberColor?: PlayerColor; pointerColor?: PlayerColor; diceSkin?: DiceSkin; diceCase?: Omit<DiceCase, "grants"> }[];
 };
 type Identity = {
@@ -1749,7 +1752,7 @@ function App() {
       )}
       {activeScene && (
         <Suspense fallback={null}>
-          <Minigames games={room?.minigames || []} characters={room?.characters || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage} uploadTriviaAudio={uploadTriviaAudio}
+          <Minigames games={room?.minigames || []} coopLinks={room?.coopLinks} characters={room?.characters || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage} uploadTriviaAudio={uploadTriviaAudio}
             areaTools={isDM && displayMap ? {
               tokens: areaTokens,
               shown: showMinigameAreas,
@@ -2108,6 +2111,7 @@ function App() {
                       const hpPct = ((token.hp ?? 0) / token.maxHp) * 100;
                       return <b className={`token-hp${hpPct <= 25 ? " low" : hpPct <= 50 ? " mid" : ""}`} title={`HP ${token.hp ?? 0}/${token.maxHp}`} aria-label={`HP ${token.name}: ${token.hp ?? 0}/${token.maxHp}`} style={{ transform: `scale(${badgeScaleFor(token.size)})` }}>{token.hp ?? 0}<small>/{token.maxHp}</small></b>;
                     })()}
+                    {activeScene?.combat.active && activeScene.combat.ids[activeScene.combat.turn] === token.id && <TokenTurnRing />}
                     {activeScene?.combat.active && activeScene.combat.ids[activeScene.combat.turn] === token.id && <i className="token-turn-marker" aria-hidden="true" style={{ transform: `translateX(-50%) scale(${badgeScaleFor(token.size)})` }}><svg viewBox="0 0 24 16"><path d="M2 2 L12 14 L22 2 Z" /></svg></i>}
                     {isDM && token.ac !== undefined && <b className="token-ac" title={`AC ${token.ac}`} style={{ transform: `scale(${badgeScaleFor(token.size)})` }}>{token.ac}</b>}
                     {token.dead && <svg className="token-dead-mark" viewBox="0 0 100 100" role="img" aria-label={`${token.name}: Dead`}><path d="M 18 18 L 82 82 M 82 18 L 18 82" /></svg>}

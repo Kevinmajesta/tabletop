@@ -4,7 +4,7 @@ import type { CoopWordPeerPointer, WordSearchPointer } from '../server/word-sear
 
 type PeerPointer = Omit<CoopWordPeerPointer, 'pointer'> & { pointer: WordSearchPointer; seenAt: number };
 
-export default function useCoopWordPresence(socket: Socket | null, tokenId: string, round: number, active: boolean) {
+export default function useCoopWordPresence(socket: Socket | null, tokenId: string, round: number, active: boolean, sessionTokenId = tokenId) {
   const pointer = useRef<WordSearchPointer | null>(null);
   const [peers, setPeers] = useState<PeerPointer[]>([]);
 
@@ -13,7 +13,7 @@ export default function useCoopWordPresence(socket: Socket | null, tokenId: stri
     let sent: WordSearchPointer | null = null;
     let lastSent = 0;
     const receive = (message: CoopWordPeerPointer) => {
-      if (message.tokenId !== tokenId || message.round !== round) return;
+      if (message.tokenId !== sessionTokenId || message.round !== round) return;
       const next = message.pointer;
       setPeers(current => {
         const others = current.filter(peer => peer.playerId !== message.playerId);
@@ -45,7 +45,7 @@ export default function useCoopWordPresence(socket: Socket | null, tokenId: stri
       if (sent && socket.connected) socket.emit('coop:word-pointer', { tokenId, round, pointer: null });
       setPeers([]);
     };
-  }, [socket, tokenId, round, active]);
+  }, [socket, tokenId, sessionTokenId, round, active]);
 
   function updatePointer(next: WordSearchPointer | null) {
     const previous = pointer.current;

@@ -1,3 +1,4 @@
+import type { CoopLinkTarget } from '../server/minigame-links';
 import { useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { Game } from '../server/minigames';
@@ -134,7 +135,7 @@ function AudioTestPlayer() {
 
 const areaGameOptions = Object.entries(gameCatalog).filter(([kind]) => kind !== 'crossword');
 
-export default function Minigames({ games, characters = [], socket, dm, playerId, members, connected, openToken, onClose, onOpen, uploadPuzzle, uploadTriviaAudio, areaTools }: { games: Game[]; characters?: Character[]; socket: Socket | null; dm: boolean; playerId: string; members: { id: string; name: string; online: boolean; dm: boolean }[]; connected: boolean; openToken: string | null; onClose: () => void; onOpen: (id: string) => void; uploadPuzzle?: (file: File) => Promise<string>; uploadTriviaAudio?: (file: File) => Promise<string>;
+export default function Minigames({ games, coopLinks = [], characters = [], socket, dm, playerId, members, connected, openToken, onClose, onOpen, uploadPuzzle, uploadTriviaAudio, areaTools }: { games: Game[]; coopLinks?: CoopLinkTarget[]; characters?: Character[]; socket: Socket | null; dm: boolean; playerId: string; members: { id: string; name: string; online: boolean; dm: boolean }[]; connected: boolean; openToken: string | null; onClose: () => void; onOpen: (id: string) => void; uploadPuzzle?: (file: File) => Promise<string>; uploadTriviaAudio?: (file: File) => Promise<string>;
   areaTools?: {
     tokens: BoardToken[];
     shown: boolean;
@@ -308,7 +309,7 @@ export default function Minigames({ games, characters = [], socket, dm, playerId
       {game.kind === 'cryptex' && <Cryptex key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} dm={dm} />}
       {game.kind === 'relicscale' && <RelicScale key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
       {game.kind === 'wallclock' && <WallClock key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} />}
-      {game.kind === 'cooprooms' && <CoopPuzzle game={game} disabled={disabled} error={error} send={send} dm={dm} members={members} socket={socket} />}
+      {game.kind === 'cooprooms' && <CoopPuzzle game={game} links={coopLinks} disabled={disabled} error={error} send={send} dm={dm} members={members} socket={socket} />}
       {game.kind === 'quickmath' && <QuickMath key={game.tokenId + ':' + game.round} game={game} disabled={disabled} send={send} playerId={playerId} dm={dm} name={name} />}
       {game.kind === 'drawing' && <>
         <p>Player 1 menggambar. Player 2 menebak. Tiga ronde: hewan, makanan, lalu buah.</p>

@@ -96,6 +96,8 @@ function bombModules(randomInt: (max: number) => number): BombModule[] {
 export type Game = {
   coop?: CoopState; scale?: ScaleState; journal?: JournalState; cryptex?: CryptexState; whodunit?: WhodunitState; lock?: LockState; tiles?: TileState; ritual?: RitualState | RitualView; lich?: LichState | LichView; lichHolders?: number[]; mirrors?: MirrorState; wirehack?: WireState; tavern?: TavernState; alchemy?: AlchemyState; potion?: PotionState; compass?: CompassState; runes?: RuneState; shift?: ShiftState; jigsaw?: JigsawState; jigsawSetup?: JigsawConfig; quiz?: QuizState;
   tokenId: string; kind: GameKind; round: number; phase: 'waiting' | 'open' | 'finished';
+  linkedTokenId?: string;
+  sessionTokenId?: string; linkedTokenCount?: number;
   posterImages?: string[];
   casino?: CasinoState | CasinoView;
   trivia?: TriviaState | TriviaView;
