@@ -11,10 +11,15 @@ import type { BoardToken, Scene } from './tabletop.js';
 import { mergeDiceCases, type DiceCaseMember } from './dice-case.js';
 import { isCasino, casinoHasStake, cancelCasino } from './casino.js';
 import { removeTriviaPlayer } from './buzz-trivia.js';
-import { reclaimUnoPlayer, removeUnoPlayer, type UnoState, type UnoView } from './uno-mercy.js';
+import { reclaimUnoPlayer, removeUnoPlayer } from './uno-mercy.js';
+import { reclaimUnoPlayer as reclaimClassicUnoPlayer, removeUnoPlayer as removeClassicUnoPlayer } from './uno-classic.js';
+import { resetMahjong } from './mahjong.js';
+import { resetRangkaiKata } from './rangkai-kata.js';
 
 type Owned = { ownerId: string };
-type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string>; uno?:UnoState|UnoView; casino?: { seats: ({ playerId: string } | null)[] }; trivia?: { winner: string | null; selector: string | null; lastAnswerer: string | null; attempted: string[]; version: number } };
+type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string>; kind?: Game['kind']; casino?: { seats: ({ playerId: string } | null)[] }; trivia?: { winner: string | null; selector: string | null; lastAnswerer: string | null; attempted: string[]; version: number } } &
+  ({ uno?: undefined; mahjong?: undefined; rangkaiKata?: undefined } |
+    Pick<Game, 'uno' | 'mahjong' | 'rangkaiKata' | 'phase' | 'round' | 'result' | 'declaration' | 'turn'>);
 export type MemberRoom = {
   members: Record<string, { name: string; secret: string } & DiceCaseMember>;
   characters?: Owned[];
@@ -33,7 +38,26 @@ export function transferOwnership(room: MemberRoom, keepId: string, fromIds: str
   for (const character of room.characters || []) if (from.has(character.ownerId)) character.ownerId = keepId;
   for (const token of room.tokens || []) if (from.has(token.ownerId)) token.ownerId = keepId;
   for (const scene of room.scenes || []) for (const token of scene.tokens) if (from.has(token.ownerId)) token.ownerId = keepId;
-  for (const game of room.minigames ?? []) if (game.uno) reclaimUnoPlayer(game as Game, keepId, [...from]);
+  for (const game of room.minigames ?? []) {
+    if (game.uno) {
+      if (game.kind === 'unoclassic') reclaimClassicUnoPlayer(game as Parameters<typeof reclaimClassicUnoPlayer>[0], keepId, [...from]);
+      else reclaimUnoPlayer(game as Parameters<typeof reclaimUnoPlayer>[0], keepId, [...from]);
+    }
+    if ((game.mahjong || game.rangkaiKata) && game.players.some(id => from.has(id))) {
+      const players = game.players.map(id => from.has(id) ? keepId : id);
+      if (new Set(players).size === 4) {
+        if (game.rangkaiKata) {
+          const oldId = game.players.find(id => from.has(id))!;
+          Object.defineProperty(game.scores, keepId, { value: game.scores[oldId], writable: true, configurable: true, enumerable: true });
+          delete game.scores[oldId];
+          const fullGame = game as Game;
+          if (fullGame.result === oldId) fullGame.result = keepId;
+        }
+        game.players = players;
+      } else if (game.rangkaiKata) resetRangkaiKata(game as Game);
+      else resetMahjong(game as Game);
+    }
+  }
   for (const game of room.minigames ?? []) if (game.casino) {
     for (const seat of game.casino.seats) if (seat && from.has(seat.playerId)) seat.playerId = keepId;
     game.players = [...new Set(game.casino.seats.flatMap(seat => seat ? [seat.playerId] : []))];
@@ -169,7 +193,10 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
   }
 
   if (room.minigames) room.minigames = removeMinigameTokens(room.minigames, removedTokens).map(game => {
-    if (game.kind === 'unomercy' || game.kind === 'unoclassic') { removeUnoPlayer(game, playerId); return game; }
+    if (game.kind === 'unoclassic') { removeClassicUnoPlayer(game as Parameters<typeof removeClassicUnoPlayer>[0], playerId); return game; }
+    if (game.kind === 'unomercy') { removeUnoPlayer(game as Parameters<typeof removeUnoPlayer>[0], playerId); return game; }
+    if (game.kind === 'mahjong' && game.players.includes(playerId)) { resetMahjong(game); return game; }
+    if (game.kind === 'rangkai-kata' && game.players.includes(playerId)) { resetRangkaiKata(game); return game; }
     if (game.kind === 'buzztrivia') { removeTriviaPlayer(game, playerId); return game; }
     delete game.scores[playerId];
     delete game.choices[playerId];

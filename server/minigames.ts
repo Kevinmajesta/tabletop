@@ -27,6 +27,9 @@ import type { JigsawConfig } from './jigsaw-data.js';
 import { isCasino, newCasino, casinoView, type CasinoState, type CasinoView } from './casino.js';
 import { newTrivia, triviaAction, triviaView, type TriviaState, type TriviaView } from './buzz-trivia.js';
 import { newUno, unoAction, unoView, type UnoState, type UnoView } from './uno-mercy.js';
+import { newUno as newClassicUno, unoAction as classicUnoAction, unoView as classicUnoView, type UnoState as ClassicUnoState, type UnoView as ClassicUnoView } from './uno-classic.js';
+import { mahjongAction, mahjongView, type MahjongState, type MahjongView } from './mahjong.js';
+import { rangkaiKataAction, rangkaiKataView, type RangkaiState, type RangkaiView } from './rangkai-kata.js';
 const bombOrders = [['red', 'blue', 'yellow'], ['yellow', 'red', 'blue'], ['blue', 'yellow', 'red'], ['green', 'red', 'black'], ['black', 'yellow', 'green'], ['black', 'green', 'yellow']];
 const bombKeypads = [['☾', '★', '☂', '♜'], ['☂', '♜', '☾', '★'], ['★', '☂', '♜', '☾']];
 const wireSymbols = ['BURUNG', 'MAHKOTA', 'MATA', 'PEDANG'];
@@ -101,7 +104,9 @@ export type Game = {
   posterImages?: string[];
   casino?: CasinoState | CasinoView;
   trivia?: TriviaState | TriviaView;
-  uno?: UnoState | UnoView;
+  uno?: UnoState | UnoView | ClassicUnoState | ClassicUnoView;
+  mahjong?: MahjongState | MahjongView;
+  rangkaiKata?: RangkaiState | RangkaiView;
   players: string[]; scores: Record<string, number>; choices: Record<string, string>;
   result: string;
   board: string[]; turn: number; moveHistory?: number[];
@@ -119,7 +124,7 @@ export type Game = {
   drawingRound?: number; drawingChoices?: string[]; drawingWord?: string; drawingStrokes?: number[][][];
 };
 export function newGame(tokenId: string, kind: GameKind): Game {
-  return { tokenId, kind, round: 0, phase: 'waiting', players: [], scores: {}, choices: {}, result: '', board: Array(boardSize(kind)).fill(''), turn: 0, memoryBoard: [], memoryOpen: [], memoryPairs: 0, ...(isCasino(kind) ? { casino: newCasino() } : {}), ...(kind === 'buzztrivia' ? { trivia: newTrivia() } : {}), ...(['unomercy','unoclassic'].includes(kind) ? { uno: newUno(kind==='unoclassic'?'classic':'mercy') } : {}) };
+  return { tokenId, kind, round: 0, phase: 'waiting', players: [], scores: {}, choices: {}, result: '', board: Array(boardSize(kind)).fill(''), turn: 0, memoryBoard: [], memoryOpen: [], memoryPairs: 0, ...(isCasino(kind) ? { casino: newCasino() } : {}), ...(kind === 'buzztrivia' ? { trivia: newTrivia() } : {}), ...(kind === 'unomercy' ? { uno: newUno() } : kind === 'unoclassic' ? { uno: newClassicUno() } : {}) };
 }
 export function closeMemoryMismatch(game: Game, now = Date.now()) {
   if (!game.memoryCloseAt || now < game.memoryCloseAt) return false;
@@ -129,7 +134,10 @@ export function closeMemoryMismatch(game: Game, now = Date.now()) {
   return true;
 }
 export function gameView(game: Game, playerId: string, dm: boolean): Game {
-  if (game.kind === 'unomercy' || game.kind === 'unoclassic') return { ...game, uno: unoView(game, playerId) };
+  if (game.kind === 'unoclassic') return { ...game, uno: classicUnoView(game as Parameters<typeof classicUnoView>[0], playerId) };
+  if (game.kind === 'unomercy') return { ...game, uno: unoView(game as Parameters<typeof unoView>[0], playerId) };
+  if (game.kind === 'mahjong') return { ...game, mahjong: mahjongView(game, playerId) };
+  if (game.kind === 'rangkai-kata') return { ...game, rangkaiKata: rangkaiKataView(game, playerId) };
   if (game.kind === 'buzztrivia') return { ...game, trivia: triviaView((game.trivia ?? newTrivia()) as TriviaState, dm) };
   if (isCasino(game.kind)) return { ...game, casino: casinoView(game) };
   const { coop, scale, journal, cryptex, whodunit, lock, tiles, answer, memoryBoard, memoryOpen, wires, bombModules, cipherLayers: layers, crosswordEntries: entries, wordSearch, scorePuzzle, seatingSolution, drawingChoices, drawingWord, ...view } = game;
@@ -169,6 +177,8 @@ export function gameView(game: Game, playerId: string, dm: boolean): Game {
   return { ...view, ...(game.phase === 'finished' && answer !== undefined ? { answer } : {}), ...(game.kind === 'memory' ? { memoryBoard: filteredMemoryBoard, memoryOpen: canSeeMemoryOpen ? memoryOpen : [] } : {}), ...(game.kind === 'bombdefuse' ? { bombModules: modules } : {}), ...(game.kind === 'reliccipher' || game.kind === 'chaincipher' ? { cipherLayers: visibleLayers } : {}), ...(game.kind === 'relicscale' && scale ? { scale: scaleView(scale, dm, game.phase === 'finished') } : {}), ...(game.kind === 'journal' && journal ? { journal: journalView(journal, dm, game.phase === 'finished') } : {}), ...(game.kind === 'cryptex' && cryptex ? { cryptex: cryptexView(cryptex, dm, game.phase === 'finished') } : {}), ...(game.kind === 'whodunit' && whodunit ? { whodunit } : {}), ...(game.kind === 'tilefloor' && tiles ? { tiles: tilesView(tiles, playerId === game.players[0] ? 'guide' : playerId === game.players[1] ? 'walker' : 'other', dm && !game.players.slice(0, 2).includes(playerId), game.phase === 'finished') } : {}), ...(game.kind === 'lockpick' && lock ? { lock: lockView(lock, dm, game.phase === 'finished') } : {}), ...((game.kind === 'crossword' || game.kind === 'ttspilihan') ? { crosswordEntries: entries?.map(({ answer: _answer, ...entry }) => entry) } : {}), ...(game.kind === 'drawing' && (dm || playerId === game.players[0]) ? { drawingChoices, drawingWord } : {}), choices: game.phase === 'finished' ? { ...game.choices } : Object.fromEntries(Object.entries(game.choices).map(([id, choice]) => [id, id === playerId ? choice : 'locked'])) } as Game;
 }
 export function declareGame(game: Game, participants: string[]): string | null {
+  if (game.kind === 'mahjong') return 'Pilih peserta dari lobby Mahjong.';
+  if (game.kind === 'rangkai-kata') return 'Pilih peserta dari lobby Rangkai Kata.';
   if (game.kind === 'unomercy' || game.kind === 'unoclassic') return 'Pilih peserta dari lobby UNO.';
   if (game.kind === 'buzztrivia') return 'Pilih peserta dari kontrol host Trivia Night.';
   if (isCasino(game.kind)) return 'Gunakan empat kursi di dalam meja kasino.';
@@ -193,7 +203,10 @@ export function isPosterUpload(url: unknown): url is string {
 }
 
 export function gameAction(game: Game, playerId: string, dm: boolean, action: Record<string, unknown>, randomInt?: (max: number) => number): string | null {
-  if (game.kind === 'unomercy' || game.kind === 'unoclassic') return unoAction(game, playerId, dm, action, randomInt);
+  if (game.kind === 'unoclassic') return classicUnoAction(game as Parameters<typeof classicUnoAction>[0], playerId, dm, action, randomInt);
+  if (game.kind === 'unomercy') return unoAction(game as Parameters<typeof unoAction>[0], playerId, dm, action, randomInt);
+  if (game.kind === 'mahjong') return mahjongAction(game, playerId, dm, action);
+  if (game.kind === 'rangkai-kata') return rangkaiKataAction(game, playerId, dm, action, randomInt);
   if (game.kind === 'buzztrivia') return triviaAction(game, playerId, dm, action);
   if (isCasino(game.kind)) return 'Gunakan kontrol dealer dan kursi kasino.';
   if (game.kind === 'poster') {

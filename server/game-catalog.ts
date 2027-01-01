@@ -39,6 +39,8 @@ export const gameKinds = [
   "buzztrivia",
   "unomercy",
   "unoclassic",
+  "mahjong",
+  "rangkai-kata",
   "lich",
 ] as const;
 export type GameKind = (typeof gameKinds)[number];
@@ -95,6 +97,8 @@ export const gameCatalog: Record<
   buzztrivia: { name: "Trivia Night", mark: "BUZZ", mode: "party" },
   unomercy: { name: "UNO No Mercy", mark: "UNO", mode: "party" },
   unoclassic: { name: "UNO Classic · 7–0", mark: "7–0", mode: "party" },
+  mahjong: { name: "Mahjong Riichi", mark: "東", mode: "party" },
+  "rangkai-kata": { name: "Rangkai Kata", mark: "ABC", mode: "party" },
   lich: { name: "Perjamuan Sang Lich", mark: "🍷", mode: "party" },
 };
 // Jumlah peserta tetap yang dipilih GM: 2 untuk duel, 1 untuk solo, 0 berarti semua pemain online (party).

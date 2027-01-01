@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createUnoDeck,newUno,unoAction,unoView,unoCanPlay} from '../dist-server/uno-mercy.js';
+import {createUnoDeck,newUno,unoAction,unoView,unoCanPlay} from '../dist-server/uno-classic.js';
 import {newGame,gameView,gameAction} from '../dist-server/minigames.js';
 import {removePartyMember} from '../dist-server/members.js';
 let serial=0;
@@ -12,13 +12,17 @@ function table(players=['a','b','c','d']){
   let clock=1000;const random=rng(25);const act=(id,type,extra={},dm=id==='host')=>{clock=Math.max(clock,s.readyAt+1);return unoAction(g,id,dm,{type,round:g.round,version:g.uno.version,...extra},random,clock++);};return{g,s,act};
 }
 
-test('classic has 108 cards with plain Wild/+4 and no No Mercy action cards',()=>{
-  const cards=createUnoDeck(1,'classic');assert.equal(cards.length,108);assert.equal(new Set(cards.map(c=>c.id)).size,108);
+test('the deck has 112 unique cards with four each of Wild, +4 and +6',()=>{
+  const cards=createUnoDeck(1);assert.equal(cards.length,112);assert.equal(new Set(cards.map(c=>c.id)).size,112);
   for(const color of ['red','yellow','green','blue']){
     for(let number=0;number<10;number++)assert.equal(cards.filter(c=>c.color===color&&c.kind==='number'&&c.number===number).length,number===0?1:2);
     for(const kind of ['draw2','skip','reverse'])assert.equal(cards.filter(c=>c.color===color&&c.kind===kind).length,2);
   }
-  for(const kind of ['wild','wild4'])assert.equal(cards.filter(c=>c.kind===kind).length,4);
+  for (const kind of ['wild', 'wild4', 'wild6']) {
+    const matching = cards.filter(card => card.kind === kind);
+    assert.equal(matching.length, 4);
+    assert.ok(matching.every(card => card.color === null));
+  }
   assert.ok(!cards.some(c=>['draw4','draw6','draw10','roulette','discard','skipAll','reverse4'].includes(c.kind)));
 });
 
@@ -27,16 +31,16 @@ test('classic lobby uses its own variant, deals 7, supports 7–10 on one deck a
     const g=newGame('normal','unoclassic'),players=Array.from({length:count},(_,i)=>`p${i}`);
     assert.equal(gameAction(g,'host',true,{type:'uno:start',round:0,version:0,players,variant:'mercy'},rng(count)),null);
     assert.equal(g.uno.variant,'classic');assert.equal(g.uno.packs,Math.ceil(count/10));assert.ok(players.every(id=>g.uno.hands[id].length===7));
-    assert.equal([...g.uno.drawPile,...g.uno.discard,...Object.values(g.uno.hands).flat()].length,108*g.uno.packs);
+    assert.equal([...g.uno.drawPile,...g.uno.discard,...Object.values(g.uno.hands).flat()].length,112*g.uno.packs);
     assert.equal(gameAction(g,'host',true,{type:'uno:reset',round:g.round,version:g.uno.version}),null);assert.equal(g.uno.variant,'classic');
   }
 });
 
-test('opening actions resolve correctly; a starting Wild +4 is returned and a plain Wild asks the first player for color',()=>{
+test('opening actions resolve correctly; a starting Wild +4 or +6 is returned and a plain Wild asks the first player for color',()=>{
   const seen=new Set();
   for(let seed=1;seed<=140;seed++){
     const g=newGame('classic','unoclassic'),players=['a','b','c','d'];unoAction(g,'host',true,{type:'uno:start',round:0,version:0,players},rng(seed),1000);
-    const s=g.uno,top=s.discard.at(-1),left=players[(players.indexOf(s.dealer)+1)%4];seen.add(top.kind);assert.notEqual(top.kind,'wild4');
+    const s=g.uno,top=s.discard.at(-1),left=players[(players.indexOf(s.dealer)+1)%4];seen.add(top.kind);assert.ok(!['wild4', 'wild6'].includes(top.kind));
     if(top.kind==='reverse'){assert.equal(s.direction,-1);assert.equal(s.current,s.dealer);}
     else if(top.kind==='skip')assert.equal(s.current,players[(players.indexOf(left)+1)%4]);
     else assert.equal(s.current,left);
@@ -71,17 +75,52 @@ test('requested ascending stacking allows +2 to +4 and repeated +4, refuses +4 t
   assert.equal(x.act('d','uno:draw'),null);assert.equal(x.s.hands.d.length,12);assert.equal(x.s.current,'a');assert.equal(x.s.drawDebt,0);
 });
 
+test('Wild +6 stacks directly over +2 and can follow +4 or +6', () => {
+  for (const stackMin of [2, 4, 6]) {
+    const { g, s, act } = table();
+    const plusTwo = c('red', 'draw2');
+    const plusFour = c(null, 'wild4');
+    const plusSix = c(null, 'wild6');
+    s.drawDebt = stackMin;
+    s.stackMin = stackMin;
+    s.hands.a = [plusTwo, plusFour, plusSix, c('red')];
+
+    if (stackMin === 6) {
+      assert.deepEqual(unoView(g, 'a').playable, [plusSix.id]);
+      assert.ok(act('a', 'uno:play', { cardId: plusTwo.id }));
+      assert.ok(act('a', 'uno:play', { cardId: plusFour.id, color: 'green' }));
+    }
+    assert.equal(act('a', 'uno:play', { cardId: plusSix.id, color: 'blue' }), null);
+    assert.equal(s.color, 'blue');
+    assert.equal(s.drawDebt, stackMin + 6);
+    assert.equal(s.stackMin, 6);
+    assert.equal(act('b', 'uno:draw'), null);
+    assert.equal(s.hands.b.length, 2 + stackMin + 6);
+    assert.equal(s.current, 'c');
+  }
+});
+
 test('+2 can stack over +2 irrespective of color while plain Wild and non-draw cards cannot cancel the debt',()=>{
   const x=table();x.s.drawDebt=2;x.s.stackMin=2;x.s.hands.a=[c('blue','draw2'),c(null,'wild'),c('red','reverse')];
   for(const card of x.s.hands.a.slice(1))assert.ok(x.act('a','uno:play',{cardId:card.id,color:'red'}));
   assert.equal(x.act('a','uno:play',{cardId:x.s.hands.a[0].id}),null);assert.equal(x.s.drawDebt,4);
 });
 
-test('outside a stack Wild +4 requires no active-color cards, while plain Wild can be played any time',()=>{
-  const x=table(),wild=c(null,'wild4');x.s.hands.a=[wild,c('red','number',8),c(null,'wild')];
-  assert.equal(unoCanPlay(x.s,wild),false);assert.ok(x.act('a','uno:play',{cardId:wild.id,color:'green'}));assert.ok(!unoView(x.g,'a').playable.includes(wild.id));
-  assert.equal(unoCanPlay(x.s,x.s.hands.a[2]),true);x.s.hands.a.splice(1,1);assert.equal(unoCanPlay(x.s,wild),true);
-  assert.equal(x.act('a','uno:play',{cardId:wild.id,color:'yellow'}),null);assert.equal(x.s.color,'yellow');assert.equal(x.s.drawDebt,4);
+test('outside a stack Wild +4 and +6 require no active-color cards', () => {
+  for (const [kind, penalty] of [['wild4', 4], ['wild6', 6]]) {
+    const { g, s, act } = table();
+    const wildDraw = c(null, kind);
+    const plainWild = c(null, 'wild');
+    s.hands.a = [wildDraw, c('red', 'number', 8), plainWild];
+
+    assert.ok(act('a', 'uno:play', { cardId: wildDraw.id, color: 'green' }));
+    assert.deepEqual(unoView(g, 'a').playable, [s.hands.a[1].id, plainWild.id]);
+    s.hands.a.splice(1, 1);
+    assert.ok(act('a', 'uno:play', { cardId: wildDraw.id }));
+    assert.equal(act('a', 'uno:play', { cardId: wildDraw.id, color: 'yellow' }), null);
+    assert.equal(s.color, 'yellow');
+    assert.equal(s.drawDebt, penalty);
+  }
 });
 
 test('normal draw is exactly one card, permits a voluntary draw, and allows only the drawn card or Pass turn afterward',()=>{
@@ -107,7 +146,7 @@ test('classic keeps private hands, UNO catches, party removal and replay-packet 
   removePartyMember({members:{b:{name:'B'}},characters:[],tokens:[],scenes:[],messages:[],minigames:[x.g]},'b');assert.equal(x.s.current,'c');assert.equal(x.g.phase,'open');assert.equal(x.s.variant,'classic');
 });
 
-test('80 seeded classic games conserve their 108-card decks and finish with no Mercy-only behavior',()=>{
+test('80 seeded classic games conserve their 112-card decks and finish with no Mercy-only behavior',()=>{
   for(let seed=1;seed<=80;seed++){
     const random=rng(seed),g=newGame('classic','unoclassic'),players=Array.from({length:2+seed%7},(_,i)=>`p${i}`);let now=1000;
     assert.equal(unoAction(g,'host',true,{type:'uno:start',round:0,version:0,players},random,now),null);
@@ -119,7 +158,7 @@ test('80 seeded classic games conserve their 108-card decks and finish with no M
       else if(v.canPass)action={type:'uno:pass'};
       else action={type:'uno:draw'};
       assert.equal(unoAction(g,id,false,{...action,round:g.round,version:s.version},random,now),null,`seed ${seed}, move ${move}`);
-      const all=[...s.drawPile,...s.discard,...s.retired,...Object.values(s.hands).flat()];assert.equal(all.length,108*s.packs);assert.equal(new Set(all.map(c=>c.id)).size,all.length);assert.deepEqual(s.eliminated,[]);
+      const all=[...s.drawPile,...s.discard,...s.retired,...Object.values(s.hands).flat()];assert.equal(all.length,112*s.packs);assert.equal(new Set(all.map(c=>c.id)).size,all.length);assert.deepEqual(s.eliminated,[]);
     }
     assert.equal(g.phase,'finished',`seed ${seed} did not finish`);assert.ok(players.includes(g.result));
   }

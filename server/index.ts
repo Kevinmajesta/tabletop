@@ -1,3 +1,5 @@
+import { expireMahjongClaim, mahjongDeadline } from './mahjong.js';
+import { expandRangkaiKataBoard } from './rangkai-kata.js';
 import { linkedGameView, resolveMinigame, removeMinigameTokens, setCoopLink } from './minigame-links.js';
 import express from "express";
 import { mapTileStore } from "./map-tiles.js";
@@ -225,6 +227,8 @@ try {
     room.minigames = (room.minigames || []).filter((game) =>
       gameKinds.includes(game.kind),
     );
+    for (const game of room.minigames)
+      if (game.kind === "rangkai-kata" && expandRangkaiKataBoard(game)) removedLegacyGames = true;
     // Puzzle jigsaw versi lama (berpapan) punya bentuk data berbeda: kembalikan ke menunggu supaya dimulai ulang.
     for (const game of room.minigames)
       if (game.kind === "jigsaw" && game.jigsaw && !game.jigsaw.config) {
@@ -630,6 +634,24 @@ function broadcast(room: Room) {
       }
       sentStates.set(socket, structuredClone(next));
     }
+}
+const mahjongTimers = new WeakMap<Game, ReturnType<typeof setTimeout>>();
+function scheduleMahjongClaim(room: Room, game: Game) {
+  const existing = mahjongTimers.get(game);
+  if (existing) clearTimeout(existing);
+  mahjongTimers.delete(game);
+  const deadline = mahjongDeadline(game);
+  if (!deadline) return;
+  const timer = setTimeout(() => {
+    if (rooms[room.id] !== room || !room.minigames?.includes(game)) return;
+    if (expireMahjongClaim(game)) {
+      save();
+      broadcast(room);
+    }
+    scheduleMahjongClaim(room, game);
+  }, Math.max(0, deadline - Date.now()));
+  timer.unref();
+  mahjongTimers.set(game, timer);
 }
 const boardFlushes = new Map<string, ReturnType<typeof setTimeout>>();
 function flushBoardChanges(room: Room, delay = 100) {
@@ -2755,6 +2777,27 @@ io.on("connection", (socket) => {
             respond({error:'DM harus memilih peserta dari anggota party.'});return;
           }
           error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+        } else if (game.kind === "rangkai-kata") {
+          if (action.type === "rangkai:start" && (
+            !socket.data.isDM ||
+            !Array.isArray(action.players) ||
+            !action.players.every((id) => typeof id === "string" && Object.hasOwn(room.members, id))
+          )) {
+            respond({ error: "DM harus memilih empat anggota party." });
+            return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action, randomInt);
+        } else if (game.kind === "mahjong") {
+          if (action.type === "mahjong:start" && (
+            !socket.data.isDM ||
+            !Array.isArray(action.players) ||
+            !action.players.every((id) => typeof id === "string" && Object.hasOwn(room.members, id))
+          )) {
+            respond({ error: "DM harus memilih empat anggota party." });
+            return;
+          }
+          error = gameAction(game, socket.data.playerId, !!socket.data.isDM, action);
+          if (!error) scheduleMahjongClaim(room, game);
         } else if (game.kind === 'buzztrivia') {
           const audioUrls = action.type === 'trivia:edit' ? [action.audio] : action.type === 'trivia:bank' ? (readTriviaBank(action.bank) ?? []).flatMap(c => c.clues.map(q => q.audio)) : [];
           if (audioUrls.some(url => isTriviaAudio(url) && !existsSync(path.join(uploadDir, path.basename(url))))) {
@@ -4258,6 +4301,10 @@ app.use(
 const dist = path.join(root, "dist");
 app.use(express.static(dist));
 app.get("*", (_req, res) => res.sendFile(path.join(dist, "index.html")));
+for (const room of Object.values(rooms))
+  for (const game of room.minigames ?? [])
+    if (game.kind === "mahjong") scheduleMahjongClaim(room, game);
+
 const port = Number(process.env.PORT) || 3001;
 // Settlement belongs to the server. Persisted deadlines also recover a wheel
 // spin after a restart, even if every browser has closed the minigame dialog.
