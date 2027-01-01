@@ -15,6 +15,7 @@ import { reclaimUnoPlayer, removeUnoPlayer } from './uno-mercy.js';
 import { reclaimUnoPlayer as reclaimClassicUnoPlayer, removeUnoPlayer as removeClassicUnoPlayer } from './uno-classic.js';
 import { resetMahjong } from './mahjong.js';
 import { resetRangkaiKata } from './rangkai-kata.js';
+import { reclaimBridgeSeats, removeBridgeSeat } from './shifting-bridge.js';
 
 type Owned = { ownerId: string };
 type GameRefs = { players: string[]; scores: Record<string, number>; choices: Record<string, string>; kind?: Game['kind']; casino?: { seats: ({ playerId: string } | null)[] }; trivia?: { winner: string | null; selector: string | null; lastAnswerer: string | null; attempted: string[]; version: number } } &
@@ -24,7 +25,7 @@ export type MemberRoom = {
   members: Record<string, { name: string; secret: string } & DiceCaseMember>;
   characters?: Owned[];
   tokens?: Owned[];
-  scenes?: { tokens: Owned[] }[];
+  scenes?: { tokens: Owned[]; shiftingBridge?: Scene['shiftingBridge'] }[];
   minigames?: GameRefs[];
   playerScenes?: Record<string, string>;
 };
@@ -37,7 +38,10 @@ export function transferOwnership(room: MemberRoom, keepId: string, fromIds: str
   if (!from.size) return;
   for (const character of room.characters || []) if (from.has(character.ownerId)) character.ownerId = keepId;
   for (const token of room.tokens || []) if (from.has(token.ownerId)) token.ownerId = keepId;
-  for (const scene of room.scenes || []) for (const token of scene.tokens) if (from.has(token.ownerId)) token.ownerId = keepId;
+  for (const scene of room.scenes || []) {
+    for (const token of scene.tokens) if (from.has(token.ownerId)) token.ownerId = keepId;
+    if (scene.shiftingBridge) reclaimBridgeSeats(scene.shiftingBridge, keepId, from);
+  }
   for (const game of room.minigames ?? []) {
     if (game.uno) {
       if (game.kind === 'unoclassic') reclaimClassicUnoPlayer(game as Parameters<typeof reclaimClassicUnoPlayer>[0], keepId, [...from]);
@@ -174,6 +178,7 @@ export function removePartyMember(room: PartyRoom, playerId: string): string[] {
   room.tokens = cleanTokens(room.tokens);
   for (const scene of room.scenes ?? []) {
     scene.tokens = cleanTokens(scene.tokens);
+    if (scene.shiftingBridge) removeBridgeSeat(scene.shiftingBridge, playerId);
     scene.marks = scene.marks.filter(mark => mark.ownerId !== playerId);
     removeFromCombat(scene, removedTokens);
     if (scene.thread?.tokenId && removedTokens.has(scene.thread.tokenId)) delete scene.thread;

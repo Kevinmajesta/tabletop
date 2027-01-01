@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Socket } from "socket.io-client";
+import { bridgeMap } from "../server/bridge-board";
 import {
   MousePointer2,
   Ruler,
@@ -84,6 +85,7 @@ function pointerColor(order: string[], id: string) {
 }
 type Props = {
   scene: Scene;
+  bridgeInstalled?: boolean;
   scenes: Scene[];
   publishedSceneId?: string;
   // Split party: pemain (bukan DM) dan scene tujuan masing-masing.
@@ -193,6 +195,7 @@ function makeDither() {
 
 export default function BoardTools({
   scene,
+  bridgeInstalled,
   scenes,
   publishedSceneId,
   players = [],
@@ -1221,6 +1224,15 @@ export default function BoardTools({
                         <p className="dm-hint">Minesweeper di peta ini: kotak yang diinjak pemain terbuka dengan tanda bunga, ranjau api meledak dan menghentikan langkah (damage diperankan GM). Atur area dan kotak masuk/keluar di panel peta, lalu tekan Acak &amp; aktifkan.</p>
                       </>
                     )}
+                  </section>
+
+                  <section className="dm-section">
+                    <h3>Jembatan Bergeser</h3>
+                    {bridgeInstalled ? <p className="dm-hint">Lobi terbuka. Pilih Jembatan di bar alat untuk mengatur tuas dan mulai ronde.</p>
+                      : <button type="button" disabled={!connected} onClick={() => action({ type: "bridge:setup" })}>Buka lobi jembatan</button>}
+                    {scene.map !== bridgeMap && <button type="button" disabled={!connected} onClick={() => {
+                      if (!scene.map || window.confirm("Ganti gambar map scene ini dengan peta Jembatan Bergeser?")) action({ type: "bridge:map" });
+                    }}>Pakai peta jembatan</button>}
                   </section>
 
                   <section className="dm-section">

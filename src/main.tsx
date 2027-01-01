@@ -1,4 +1,5 @@
 import type { CoopLinkTarget } from '../server/minigame-links';
+import { bridgeMap, type BridgeView } from "../server/bridge-board";
 import MapImage, { useMapImage, type MapImageHandle } from './MapImage';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -18,6 +19,7 @@ import {
   Hand,
   ImagePlus,
   Link2,
+  Route,
   LogIn,
   Footprints,
   Rows2,
@@ -69,6 +71,8 @@ const DiceAppearancePreview = lazy(() => import("./DiceScene").then(module => ({
 const NaturalRollEffect = lazy(() => import("./NaturalRollEffect"));
 const BoardTools = lazy(() => import("./BoardTools"));
 const Minigames = lazy(() => import("./Minigames"));
+const ShiftingBridge = lazy(() => import("./ShiftingBridge"));
+const BridgeMapPlay = lazy(() => import("./BridgeMapPlay"));
 function DiceScene(props: { roll: DiceRoll; onComplete: () => void; color?: number; numberColor?: PlayerColor; skin?: DiceSkin }) {
   const instant = localStorage.getItem("meja-dice-animation") === "off";
   useEffect(() => {
@@ -163,6 +167,7 @@ type Room = {
   characters?: Character[];
   allyBuffs?: string[];
   minigames?: Game[];
+  bridge?: BridgeView | null;
   coopLinks?: CoopLinkTarget[];
   members: { id: string; name: string; online: boolean; dm: boolean; status?: "afk" | "hand"; diceColor?: PlayerColor; diceNumberColor?: PlayerColor; pointerColor?: PlayerColor; diceSkin?: DiceSkin; diceCase?: Omit<DiceCase, "grants"> }[];
 };
@@ -311,6 +316,8 @@ function App() {
   const groupDrag = useRef<{ lead: { x: number; y: number }; prop: boolean | "edge"; together: boolean; members: { id: string; x: number; y: number; prop: boolean }[] } | null>(null);
   const dragPositions = useRef<TokenMove[]>([]);
   const [openMinigame, setOpenMinigame] = useState<string | null>(null);
+  const [openBridge, setOpenBridge] = useState<string | null>(null);
+  const [bridgeHud, setBridgeHud] = useState<HTMLDivElement | null>(null);
   const [areaDrawing, setAreaDrawing] = useState<AreaDrawing | null>(null);
   const [showMinigameAreas, setShowMinigameAreas] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -514,6 +521,8 @@ function App() {
     }
   }
   const activeScene = room?.scenes?.find((s) => s.id === room.activeSceneId);
+  const bridge = room?.bridge;
+  useEffect(() => { setOpenBridge(null); }, [activeScene?.id, !!bridge]);
   const myColors = room?.members.find(member => member.id === identity?.playerId);
   const selectedDiceSkin = myColors?.diceSkin ?? "classic";
   const diceBodyColor = resolveDiceColor(identity?.playerId ?? "", myColors?.diceColor);
@@ -1750,6 +1759,12 @@ function App() {
           Karakter
         </button>
       )}
+      {isDM && !surfaceMode && activeScene && bridge && openBridge === activeScene.id && (
+        <Suspense fallback={null}>
+          <ShiftingBridge bridge={bridge} sceneId={activeScene.id} mapReady={displayMap === bridgeMap}
+            members={room?.members ?? []} socket={socketRef.current} connected={connected} close={() => setOpenBridge(null)} />
+        </Suspense>
+      )}
       {activeScene && (
         <Suspense fallback={null}>
           <Minigames games={room?.minigames || []} coopLinks={room?.coopLinks} characters={room?.characters || []} socket={socketRef.current} dm={isDM} playerId={identity.playerId} members={room?.members || []} connected={connected} openToken={openMinigame} onClose={() => setOpenMinigame(null)} onOpen={setOpenMinigame} uploadPuzzle={uploadPuzzleImage} uploadTriviaAudio={uploadTriviaAudio}
@@ -1820,6 +1835,11 @@ function App() {
           </button>
           <div className="rail-caption">ALAT</div>
           <div id="player-tools-slot" />
+          {isDM && !surfaceMode && activeScene && bridge && (
+            <button type="button" className="rail-toggle" title="Atur Jembatan Bergeser" onClick={() => setOpenBridge(activeScene.id)}>
+              <Route size={20} /><span className="rail-label">Jembatan</span>
+            </button>
+          )}
           {isDM && !pairedScene && (
             <button
               className={`rail-toggle${gridVisible ? " active" : ""}`}
@@ -1989,6 +2009,10 @@ function App() {
                 onPointerCancel={(e) => { if (box?.pointerId === e.pointerId) setBox(null); else stopPan(e); }}
               >
                 <MapImage ref={mapImageRef} src={displayMap} info={mapImage.info} ready={mapImage.ready} viewport={boardRef} />
+                {activeScene && bridge && displayMap === bridgeMap && <Suspense fallback={null}>
+                  <BridgeMapPlay key={activeScene.id} bridge={bridge} sceneId={activeScene.id} playerId={identity.playerId}
+                    members={room?.members ?? []} socket={socketRef.current} connected={connected} dm={isDM} hud={bridgeHud} zoom={renderZoom} />
+                </Suspense>}
                 {box && <div className="select-box" style={{ left: `${Math.min(box.x0, box.x1)}%`, top: `${Math.min(box.y0, box.y1)}%`, width: `${Math.abs(box.x1 - box.x0)}%`, height: `${Math.abs(box.y1 - box.y0)}%` }} />}
                 {gridVisible && (
                   <div
@@ -2189,6 +2213,7 @@ function App() {
             <Suspense fallback={null}>
               <BoardTools
                 scene={activeScene}
+                bridgeInstalled={!!bridge}
                 publishedSceneId={room?.publishedSceneId}
                 memberOrder={(room?.members || []).map((m) => m.id)}
                 chosenPointerColor={myColors?.pointerColor}
@@ -2288,7 +2313,8 @@ function App() {
                 : "Menunggu peta dari Dungeon Master"}
           </div>
           {/* Pojok kanan bawah: panel Lantai Jebakan di atas, Jarak tempuh di bawah (kiri bawah dipakai panel token). */}
-          {(activeScene?.walkMeter || (activeScene?.minefield && (isDM || activeScene.minefield.armed)) || (activeScene?.runeAltar && (isDM || activeScene.runeAltar.armed))) && <div className="corner-stack">
+          {((!isDM && !surfaceMode && bridge && displayMap === bridgeMap) || activeScene?.walkMeter || (activeScene?.minefield && (isDM || activeScene.minefield.armed)) || (activeScene?.runeAltar && (isDM || activeScene.runeAltar.armed))) && <div className="corner-stack">
+          {!isDM && !surfaceMode && bridge && displayMap === bridgeMap && <div ref={setBridgeHud} />}
           {activeScene?.runeAltar && (isDM || activeScene.runeAltar.armed) && (
             <RuneAltarPanel altar={activeScene.runeAltar} dm={isDM} connected={connected} playerId={identity.playerId} members={room?.members || []} standing={myAltarCells} picking={altarPick} setPicking={setAltarPick} act={mineAction} gridColumns={activeScene.grid.columns} />
           )}

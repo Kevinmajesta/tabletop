@@ -1,6 +1,8 @@
 import { expireMahjongClaim, mahjongDeadline } from './mahjong.js';
 import { expandRangkaiKataBoard } from './rangkai-kata.js';
 import { linkedGameView, resolveMinigame, removeMinigameTokens, setCoopLink } from './minigame-links.js';
+import { bridgeView, newBridge, updateBridge } from './shifting-bridge.js';
+import { bridgeMap, type BridgeView } from './bridge-board.js';
 import express from "express";
 import { mapTileStore } from "./map-tiles.js";
 import { migrateTriviaBoard, isTriviaAudio, isTriviaImage, readTriviaBank } from "./buzz-trivia.js";
@@ -182,6 +184,7 @@ type Room = {
   portraits?: string[];
 };
 type SafeRoom = Omit<Room, "dmKey" | "members" | "removedMemberIds"> & {
+  bridge: BridgeView | null;
   publishedSceneId?: string;
   pairedScene?: { id: string; name: string; aspect: number } | null;
   allyBuffs: string[];
@@ -484,6 +487,7 @@ function safeRoom(room: Room, playerId = "", dm = false, view?: string): SafeRoo
   );
   const sceneView = {
     ...scene,
+    shiftingBridge: undefined,
     pairedSceneId: paired?.id,
     tokens,
     // Lantai Jebakan: ranjau yang belum meledak hanya untuk GM; pemain baru melihat ladang setelah diaktifkan.
@@ -512,6 +516,7 @@ function safeRoom(room: Room, playerId = "", dm = false, view?: string): SafeRoo
     id: room.id,
     title: room.title,
     map: scene.map,
+    bridge: scene.shiftingBridge ? bridgeView(scene.shiftingBridge, playerId) : null,
     shownImage: room.shownImage ?? null,
     ambience: room.ambience ?? null,
     // Hitung mundur yang sudah lewat (mis. server sempat mati) tidak ditampilkan lagi.
@@ -548,7 +553,7 @@ function safeRoom(room: Room, playerId = "", dm = false, view?: string): SafeRoo
     ...(dm ? { playerScenes: room.playerScenes || {} } : {}),
     scenes: dm
       ? room.scenes!.map((s) =>
-          s.id === scene.id ? sceneView : { ...s, tokens: [], marks: [] },
+          s.id === scene.id ? sceneView : { ...s, shiftingBridge: undefined, tokens: [], marks: [] },
         )
       : [sceneView],
     allyBuffs: availableAllyBuffIds(room.characters || []),
@@ -2010,6 +2015,34 @@ io.on("connection", (socket) => {
         }
         scene.combat.active = false;
         delete scene.walked;
+      } else if (typeof p.type === "string" && p.type.startsWith("bridge:")) {
+        const bridge = scene.shiftingBridge;
+        if (p.type === "bridge:setup" || p.type === "bridge:clear" || p.type === "bridge:map") {
+          if (!dm) { fail("Hanya DM bisa memasang jembatan atau petanya."); return; }
+          if (p.type === "bridge:map") {
+            scene.map = bridgeMap;
+            delete scene.mapScale;
+            scene.grid.width = 2200;
+            scene.grid.height = 1430;
+          } else if (p.type === "bridge:clear") {
+            if (!bridge || p.revision !== bridge.revision) { fail("Lobi sudah berubah."); return; }
+            delete scene.shiftingBridge;
+          } else if (!bridge) scene.shiftingBridge = newBridge();
+        } else {
+          if (!bridge) { fail("DM belum membuka lobi jembatan."); return; }
+          if (scene.map !== bridgeMap && (p.type === "bridge:start" || !dm)) {
+            fail("Pasang peta Jembatan Bergeser di scene ini dulu.");
+            return;
+          }
+          const error = updateBridge(bridge, p, {
+            id: socket.data.playerId,
+            dm: !!dm,
+            canSeat: id => playerOwnsToken(room, { ownerId: id }),
+            online: id => [...io.sockets.sockets.values()].some(peer =>
+              peer.data.roomId === room.id && peer.data.playerId === id && !peer.data.isDM && inScene(room, peer, scene)),
+          });
+          if (error) { fail(error); return; }
+        }
       } else if (typeof p.type === "string" && p.type.startsWith("altar:")) {
         // ---------- Altar Rune (Sudoku 9x9 di peta) ----------
         const altar = scene.runeAltar;
